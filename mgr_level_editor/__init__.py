@@ -1223,7 +1223,9 @@ class MGR_PT_items(bpy.types.Panel):
         box.prop(scene, "mgr_item_preset", text="Alias")
         if scene.mgr_item_preset == "CUSTOM":
             box.prop(scene, "mgr_item_alias", text="Alias id")
-        box.prop(scene, "mgr_item_room", text="Room")
+        room = scene.mgr_item_room
+        box.prop(scene, "mgr_item_room", text=f"Room {room} (r{room:03x})")
+        box.label(text="769 = r301, 770 = r302", icon="INFO")
         box.operator("mgr.add_item", icon="ADD")
         layout.operator("mgr.export_items", icon="EXPORT")
         layout.label(text="Pickups are InstaUnits, not LY2 props", icon="INFO")
@@ -1411,7 +1413,7 @@ def _ensure_item_props():
     if not hasattr(scene, "mgr_item_room"):
         scene.mgr_item_room = bpy.props.IntProperty(
             name="Room", default=769, min=0, max=65535,
-            description="eRoom (r301 -> 769)")
+            description="eRoom: numeric room name (r301 = 769, r302 = 770)")
 
 
 _ENSURE_TIMER = None
