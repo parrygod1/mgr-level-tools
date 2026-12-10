@@ -370,8 +370,15 @@ def export_items(out_path=OUT, path=None):
         except ValueError:
             pass
 
+    has_imported = any(int(ob.get("mgr_item_src", -1)) >= 0 for ob in objects)
     kept = []
     for i, unit in enumerate(base_units):
+        if not has_imported:
+            # No imported markers: keep every existing unit untouched, then
+            # append the newly added ones. Prevents an accidental wipe when
+            # the user adds a pickup without importing first.
+            kept.append(unit)
+            continue
         ob = by_src.get(i)
         if ob is None:
             continue  # user deleted the marker -> drop the unit

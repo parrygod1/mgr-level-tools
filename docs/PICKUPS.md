@@ -61,8 +61,11 @@ marker with what you see in game:
 5. **Build & Install** now exports pickups automatically when `MGR_Items`
    exists, and the phase merge replaces the ItemInsta entry.
 
-Deleting a marker removes its unit on export. Untouched units are exported
-byte-identically; only moved/edited units and new units are rewritten.
+Deleting a marker removes its unit on export, but only after **Import Pickups**
+has created markers for the existing units. If no imported markers exist, the
+existing units are preserved and only newly added pickups are appended.
+Untouched units are exported byte-identically; only moved/edited units and new
+units are rewritten.
 
 ## Coordinates and room
 
