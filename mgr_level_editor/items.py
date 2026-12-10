@@ -10,12 +10,13 @@ are separate ``InstaUnit`` records in ``pNNN_ItemInsta.bxm`` inside
 * exports edited/new units back to ``phase_edited/pe01_ItemInsta.bxm`` for the
   Build & Install phase merge.
 
-Known alias values come from in-game verification in the p118 work
-(``reversing/p118/alias-catalog.md``); the hash behind eAlias is still
-undecoded, so unknown values are shown by number.
+Aliases come from ``catalog/items.json`` (built by
+``tools/build_item_aliases.py`` from ``core.dat`` -> ``itemlist.bxm``). Unknown
+values are shown by number.
 """
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 
@@ -26,36 +27,129 @@ from . import bxm
 from .dat import parse_inner_dat
 
 ROOT = Path("D:/Games/Metal Gear Rising - Revengeance")
+ADDON = ROOT / "reversing/addon"
 WORK = ROOT / "reversing/level-structure/work"
 PHASE = WORK / "phase_current/pe01.dat"
 BUILD_PHASE = WORK / "enemyset/pe01.dat.decompressed"
 EDIT_DIR = WORK / "editor"
 OUT = EDIT_DIR / "phase_edited/pe01_ItemInsta.bxm"
+ALIASES_PATH = ADDON / "catalog/items.json"
 COLLECTION = "MGR_Items"
 DEFAULT_ROOM = 769  # r301 -> 0x301
 ITEM_SUFFIX = "_iteminsta.bxm"
 
-# Verified in game (p118): see reversing/p118/alias-catalog.md.
-KNOWN_ALIASES = {
-    1888087404: "Homing missile rocket launcher",
-    939576182: "Rocket launcher pickup",
+# Fallback if items.json has not been built yet.
+FALLBACK_ALIASES = {
+    598144365: {"disp": "LifePack", "type_name": "consumable",
+                "name": "ライフ回復", "obj": "it0060"},
+    227719951: {"disp": "EnergyPack", "type_name": "consumable",
+                "name": "エネルギー回復", "obj": "it0060"},
+    939576182: {"disp": "RPG", "type_name": "weapon", "name": "RPG",
+                "obj": "it0020"},
+    1888087404: {"disp": "Stinger", "type_name": "weapon",
+                "name": "スティンガー", "obj": "it0030"},
+    1260451758: {"disp": "Grenade", "type_name": "grenade",
+                "name": "グレネード", "obj": "it0130"},
+    550416642: {"disp": "SmokeGranade", "type_name": "grenade",
+                "name": "スモークグレネード", "obj": "it0131"},
+    309329083: {"disp": "ChaffGranade", "type_name": "grenade",
+                "name": "チャフグレネード", "obj": "it0132"},
+    1893524688: {"disp": "EMPGranade", "type_name": "grenade",
+                "name": "EMPグレネード", "obj": "it0133"},
+    506665947: {"disp": "InfoChip(M)", "type_name": "money",
+                "name": "お金（中）", "obj": "it0011"},
+    1977049061: {"disp": "HddDrive", "type_name": "upgrade", "name": "HDD",
+                "obj": "it0200"},
+    367591894: {"disp": "VRPda", "type_name": "vr", "name": "VR用端末",
+                "obj": "bm0700"},
 }
 
-# Dropdown presets. Unverified aliases are offered for testing but are labeled.
-ITEM_PRESETS = [
-    ("1888087404", "Rocket launcher (homing)", "Verified in game"),
-    ("939576182", "Rocket launcher (basic)", "Verified in game"),
-    ("598144365", "Unverified pickup A", "Observed in p310/p410/p510"),
-    ("1893524688", "Unverified pickup B", "Observed in p310/p410/p510"),
-    ("1977049061", "Unverified pickup C", "Observed in p310/p410"),
-    ("367591894", "Unverified pickup D", "Observed in p310/p410"),
-    ("506665947", "Unverified pickup E", "Observed in p310/p510"),
-    ("550416642", "Unverified pickup F", "Observed in p310/p510"),
-    ("1260451758", "Unverified pickup G", "Observed in p310/p510"),
-    ("CUSTOM", "Custom alias...", "Enter a decimal or 0x alias"),
-]
+# Short explanations for the common pickups.
+NOTES = {
+    598144365: "health recovery",
+    227719951: "energy recovery",
+    939576182: "rocket launcher",
+    1888087404: "homing missile launcher",
+    1260451758: "grenade",
+    550416642: "smoke grenade",
+    309329083: "chaff grenade",
+    1893524688: "EMP grenade",
+    506665947: "money",
+    1977049061: "HDD upgrade",
+    367591894: "VR terminal",
+}
 
+_ALIASES = None
 _MESHES = {}
+
+
+def aliases():
+    """Load alias -> item definition from items.json (cached)."""
+    global _ALIASES
+    if _ALIASES is not None:
+        return _ALIASES
+    data = {}
+    if ALIASES_PATH.exists():
+        try:
+            doc = json.loads(ALIASES_PATH.read_text(encoding="utf-8"))
+            for item in doc.get("items", []):
+                try:
+                    data[int(item["alias"])] = item
+                except (KeyError, TypeError, ValueError):
+                    continue
+        except Exception as exc:
+            print(f"MGR item alias table error: {exc}")
+    if not data:
+        data = {alias: dict(value, alias=alias)
+                for alias, value in FALLBACK_ALIASES.items()}
+    _ALIASES = data
+    return data
+
+
+def alias_entry(alias):
+    try:
+        return aliases().get(int(alias))
+    except (TypeError, ValueError):
+        return None
+
+
+def alias_label(alias):
+    entry = alias_entry(alias)
+    if entry is None:
+        return f"Item {alias}"
+    label = entry.get("disp") or f"Item {alias}"
+    note = NOTES.get(int(alias))
+    return f"{label} — {note}" if note else label
+
+
+def alias_slug(alias):
+    entry = alias_entry(alias)
+    text = entry.get("disp") if entry else f"Item{alias}"
+    slug = "".join(ch for ch in str(text) if ch.isalnum() or ch in "_-")
+    return slug or f"Item{alias}"
+
+
+def is_known(alias):
+    return alias_entry(alias) is not None
+
+
+def presets():
+    out = []
+    used = set()
+    for alias, entry in aliases().items():
+        label = entry.get("disp") or f"Item {alias}"
+        note = NOTES.get(alias)
+        if note:
+            label = f"{label} — {note}"
+        if label in used:
+            label = f"{label} [{entry.get('alias_hex', alias)}]"
+        used.add(label)
+        desc = f'{entry.get("type_name", "item")}: {entry.get("name", "")}'
+        if entry.get("obj"):
+            desc += f' ({entry["obj"]})'
+        out.append((str(alias), label, desc))
+    out.append(("CUSTOM", "Custom alias...", "Enter a decimal or 0x alias"))
+    return out
 
 
 def phase_path():
@@ -90,21 +184,6 @@ def fields(unit):
 def units(tree):
     inner = tree.children[0]
     return [c for c in inner.children if c.name == "InstaUnit"]
-
-
-def alias_label(alias):
-    try:
-        alias = int(alias)
-    except (TypeError, ValueError):
-        return str(alias)
-    return KNOWN_ALIASES.get(alias, f"Item {alias}")
-
-
-def is_known(alias):
-    try:
-        return int(alias) in KNOWN_ALIASES
-    except (TypeError, ValueError):
-        return False
 
 
 def game_to_blender(pos):
@@ -257,7 +336,7 @@ def import_items(path=None, replace=True):
         alias = int(f.get("eAlias", 0))
         eid = int(f.get("eId", i))
         room = int(f.get("eRoom", DEFAULT_ROOM))
-        name = f"item_{eid:02d}_{alias}"
+        name = f"item_{eid:02d}_{alias_slug(alias)}"
         created.append(_make_item(
             name, alias, room, eid, i, pos, radius=radius,
             top_off=top - pos[1], bottom_off=bottom - pos[1]))
@@ -273,7 +352,7 @@ def add_item(alias, room=DEFAULT_ROOM, location=None, name=None):
     game = blender_to_game(location)
     existing = [o for o in coll.objects
                 if o.type == "EMPTY" and int(o.get("mgr_item_src", 0)) < 0]
-    label = name or f"item_new_{len(existing) + 1:02d}_{alias}"
+    label = name or f"item_new_{len(existing) + 1:02d}_{alias_slug(alias)}"
     return _make_item(label, alias, room, -1, -1, game)
 
 

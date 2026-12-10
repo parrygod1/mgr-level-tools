@@ -1390,10 +1390,10 @@ def register():
         name="Drop to floor", default=True)
     from . import items as _items
     scene.mgr_item_preset = bpy.props.EnumProperty(
-        name="Pickup alias", items=_items.ITEM_PRESETS,
-        default="1888087404", update=_redraw)
+        name="Pickup alias", items=_items.presets(),
+        default="598144365", update=_redraw)
     scene.mgr_item_alias = bpy.props.StringProperty(
-        name="Custom alias", default="1888087404",
+        name="Custom alias", default="598144365",
         description="Decimal or 0x eAlias value")
     scene.mgr_item_room = bpy.props.IntProperty(
         name="Room", default=_items.DEFAULT_ROOM, min=0, max=65535,

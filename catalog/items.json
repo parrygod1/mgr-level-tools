@@ -1,0 +1,365 @@
+{
+ "schema": 1,
+ "generated": "2026-12-10T17:22:00Z",
+ "sources": [
+  {
+   "file": "core.dat",
+   "row": 2006,
+   "items": 24
+  },
+  {
+   "file": "coreItdlc2.dat",
+   "row": 2013,
+   "items": 28
+  },
+  {
+   "file": "coreItdlc3.dat",
+   "row": 2014,
+   "items": 31
+  }
+ ],
+ "count": 31,
+ "items": [
+  {
+   "alias": 598144365,
+   "alias_hex": "23a6f56d",
+   "id": 22,
+   "disp": "LifePack",
+   "name": "ライフ回復",
+   "type": 2,
+   "type_name": "consumable",
+   "obj": "it0060",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 227719951,
+   "alias_hex": "0d92bb0f",
+   "id": 21,
+   "disp": "EnergyPack",
+   "name": "エネルギー回復",
+   "type": 2,
+   "type_name": "consumable",
+   "obj": "it0060",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 939576182,
+   "alias_hex": "3800cb76",
+   "id": 1,
+   "disp": "RPG",
+   "name": "RPG",
+   "type": 0,
+   "type_name": "weapon",
+   "obj": "it0020",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1888087404,
+   "alias_hex": "7089ed6c",
+   "id": 6,
+   "disp": "Stinger",
+   "name": "スティンガー",
+   "type": 0,
+   "type_name": "weapon",
+   "obj": "it0030",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1260451758,
+   "alias_hex": "4b20f7ae",
+   "id": 4,
+   "disp": "Grenade",
+   "name": "グレネード",
+   "type": 14,
+   "type_name": "grenade",
+   "obj": "it0130",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 550416642,
+   "alias_hex": "20ceb102",
+   "id": 7,
+   "disp": "SmokeGranade",
+   "name": "スモークグレネード",
+   "type": 14,
+   "type_name": "grenade",
+   "obj": "it0131",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 309329083,
+   "alias_hex": "126ffcbb",
+   "id": 8,
+   "disp": "ChaffGranade",
+   "name": "チャフグレネード",
+   "type": 14,
+   "type_name": "grenade",
+   "obj": "it0132",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1893524688,
+   "alias_hex": "70dce4d0",
+   "id": 9,
+   "disp": "EMPGranade",
+   "name": "EMPグレネード",
+   "type": 14,
+   "type_name": "grenade",
+   "obj": "it0133",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 506665947,
+   "alias_hex": "1e331bdb",
+   "id": 33,
+   "disp": "InfoChip(M)",
+   "name": "お金（中）",
+   "type": 8,
+   "type_name": "money",
+   "obj": "it0011",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1977049061,
+   "alias_hex": "75d75fe5",
+   "id": 35,
+   "disp": "HddDrive",
+   "name": "HDD",
+   "type": 5,
+   "type_name": "upgrade",
+   "obj": "it0200",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 367591894,
+   "alias_hex": "15e901d6",
+   "id": 38,
+   "disp": "VRPda",
+   "name": "VR用端末",
+   "type": 12,
+   "type_name": "vr",
+   "obj": "bm0700",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 747163277,
+   "alias_hex": "2c88ce8d",
+   "id": 36,
+   "disp": "EneLoop",
+   "name": "エネループ電池",
+   "type": 2,
+   "type_name": "consumable",
+   "obj": "itf000",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1225355094,
+   "alias_hex": "49096f56",
+   "id": 37,
+   "disp": "Pepshi",
+   "name": "ペプシコーラ",
+   "type": 2,
+   "type_name": "consumable",
+   "obj": "itf000",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1699998191,
+   "alias_hex": "6553e9ef",
+   "id": 32,
+   "disp": "AntiAirLauncher",
+   "name": "だみー",
+   "type": 4,
+   "type_name": "weapon",
+   "obj": "itf001",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 641428910,
+   "alias_hex": "263b6dae",
+   "id": 43,
+   "disp": "DLC2_HDD",
+   "name": "DLC2用HDD",
+   "type": 5,
+   "type_name": "upgrade",
+   "obj": "it0200",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 575669821,
+   "alias_hex": "2250063d",
+   "id": 11,
+   "disp": "Freepaper",
+   "name": "雑誌",
+   "type": 6,
+   "type_name": "collectible",
+   "obj": "it0000",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 2140698821,
+   "alias_hex": "7f9878c5",
+   "id": 5,
+   "disp": "InfoChip(S)",
+   "name": "お金（小）",
+   "type": 8,
+   "type_name": "money",
+   "obj": "it0010",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 498605197,
+   "alias_hex": "1db81c8d",
+   "id": 34,
+   "disp": "InfoChip(L)",
+   "name": "お金（大）",
+   "type": 8,
+   "type_name": "money",
+   "obj": "it0012",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 921712353,
+   "alias_hex": "36f036e1",
+   "id": 14,
+   "disp": "FallViscera",
+   "name": "内臓",
+   "type": 9,
+   "type_name": "viscera",
+   "obj": "it0500",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1584914257,
+   "alias_hex": "5e77df51",
+   "id": 39,
+   "disp": "FallVisceraMeca",
+   "name": "メカ内臓",
+   "type": 9,
+   "type_name": "viscera",
+   "obj": "it0510",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1864603368,
+   "alias_hex": "6f2396e8",
+   "id": 16,
+   "disp": "CyborgLefthand",
+   "name": "サイボーグの左手",
+   "type": 10,
+   "type_name": "collectible",
+   "obj": "it0050",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 710313702,
+   "alias_hex": "2a5686e6",
+   "id": 12,
+   "disp": "Dambole",
+   "name": "ダンボール",
+   "type": 13,
+   "type_name": "camouflage",
+   "obj": "it0100",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1260461751,
+   "alias_hex": "4b211eb7",
+   "id": 13,
+   "disp": "DrumCan",
+   "name": "ドラム缶",
+   "type": 13,
+   "type_name": "camouflage",
+   "obj": "it0120",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 357255851,
+   "alias_hex": "154b4aab",
+   "id": 44,
+   "disp": "DLC3_BladeKnife",
+   "name": "DLC3用ブレードナイフ",
+   "type": 14,
+   "type_name": "grenade",
+   "obj": "it0640",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 506391446,
+   "alias_hex": "1e2eeb96",
+   "id": 40,
+   "disp": "DLC2_Pass_1",
+   "name": "DLC2用パスコード1",
+   "type": 16,
+   "type_name": "dlc-pass",
+   "obj": "it0600",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 414882104,
+   "alias_hex": "18ba9938",
+   "id": 41,
+   "disp": "DLC2_Pass_2",
+   "name": "DLC2用パスコード2",
+   "type": 16,
+   "type_name": "dlc-pass",
+   "obj": "it0610",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1407601309,
+   "alias_hex": "53e64a9d",
+   "id": 42,
+   "disp": "DLC2_Pass_3",
+   "name": "DLC2用パスコード3",
+   "type": 16,
+   "type_name": "dlc-pass",
+   "obj": "it0620",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 945100559,
+   "alias_hex": "3855170f",
+   "id": 29,
+   "disp": "LifeExtension",
+   "name": "ライフ上限アップ",
+   "type": 17,
+   "type_name": "upgrade",
+   "obj": "it0070",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1287641665,
+   "alias_hex": "4cbfda41",
+   "id": 30,
+   "disp": "EnelgyExtension",
+   "name": "エネルギー上限アップ",
+   "type": 17,
+   "type_name": "upgrade",
+   "obj": "it0070",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1362910520,
+   "alias_hex": "513c5d38",
+   "id": 46,
+   "disp": "DLC3_HDD",
+   "name": "DLC3用HDD",
+   "type": 17,
+   "type_name": "upgrade",
+   "obj": "it0200",
+   "source": "coreItdlc3.dat"
+  },
+  {
+   "alias": 1764350720,
+   "alias_hex": "6929db00",
+   "id": 45,
+   "disp": "DLC3_Pass_1",
+   "name": "DLC3用パスコード1",
+   "type": 18,
+   "type_name": "dlc-pass",
+   "obj": "it0630",
+   "source": "coreItdlc3.dat"
+  }
+ ]
+}

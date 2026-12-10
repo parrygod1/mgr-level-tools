@@ -17,12 +17,14 @@ addon/
   tools/
     build_prop_catalog.py  CPK scan + DAT extraction + WMB stats
     render_prop_previews.py headless Blender thumbnail renderer
+    build_item_aliases.py  core.dat/itemlist.bxm -> catalog/items.json
     extract_props.py       LY2 room prop DAT/DTT extractor
     blender_import_collision.py
     blender_export_collision.py
     blender_export_wmb.py
   catalog/
     catalog.json           1322 entries (source of truth for the UI)
+    items.json             31 ItemInsta aliases -> names/types
     names_seed.json        archived community model list
     names_user.json        curated / renamed overrides
     thumbs/<id>.png        1167 x 128 px previews
@@ -33,6 +35,7 @@ addon/
     PROP-CATALOG.md        user guide: panel, add flow, builds, troubleshooting
     PICKUPS.md             ItemInsta pickups: import, add, export, aliases
     findings-prop-catalog-20261210.md  implementation and verification notes
+    findings-item-aliases-20261210.md  core.dat/itemlist.bxm alias decode
 ```
 
 The level build/install chain (`build_scene.py`, `stage_blender_level.py`,
@@ -75,15 +78,18 @@ See `docs/PROP-CATALOG.md` for the full workflow and
 ## Pickups (ItemInsta)
 
 The **MGR Pickups (ItemInsta)** panel imports the phase's 9 existing pickups as
-markers under `MGR_Items`, lets new pickups be placed at the cursor, and exports
+markers under `MGR_Items`, lets new pickups be placed by item name, and exports
 the edited/new units to `phase_edited/pe01_ItemInsta.bxm`. Build & Install
 passes that file into the phase merge.
 
 Pickups are **not** LY2 props: `wp1010` / `wp10A0` are weapon meshes, not
-pickable item entities. Verified aliases currently: `1888087404` (homing
-missile rocket launcher) and `939576182` (basic rocket launcher).
+pickable item entities. Item names come from the game's `itemlist.bxm`
+(`core.dat`) via `catalog/items.json`: LifePack, EnergyPack, RPG, Stinger,
+grenades, money chips, HDD/VR upgrades, etc.
 
-See `docs/PICKUPS.md`.
+See `docs/PICKUPS.md`. Alias names come from
+`core.dat` -> `itemlist.bxm`; the decode is documented in
+`docs/findings-item-aliases-20261210.md`.
 
 ## Constraints
 
