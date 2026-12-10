@@ -1,0 +1,18 @@
+# Generated catalog cache (rebuild with tools/build_prop_catalog.py)
+catalog/props/
+
+# Generated thumbnails (rebuild with tools/render_prop_previews.py)
+catalog/thumbs/
+
+# Runtime diagnostics
+catalog/debug.txt
+catalog/panel_error.txt
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Blender / OS noise
+*.blend1
+Thumbs.db
+.DS_Store

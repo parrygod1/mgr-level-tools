@@ -1,0 +1,1334 @@
+bl_info = {
+    "name": "MGR Level Editor",
+    "author": "custom tooling",
+    "version": (0, 2, 3),
+    "blender": (5, 3, 0),
+    "description": "Metal Gear Rising level authoring helpers (scene, prop catalog, collision, export)",
+    "category": "Import-Export",
+}
+
+import json
+import math
+import subprocess
+import sys
+from pathlib import Path
+
+import bpy
+import bpy.utils.previews
+
+from .markers import MARKER_STYLES
+
+ROOT = Path("D:/Games/Metal Gear Rising - Revengeance")
+ADDON_DIR = ROOT / "reversing/addon"
+ADDON_TOOLS = ADDON_DIR / "tools"
+CATALOG_DIR = ADDON_DIR / "catalog"
+TOOLS = ROOT / "reversing/level-structure/tools"
+WORK = ROOT / "reversing/level-structure/work"
+PROJECT = WORK / "editor/project.json"
+PY = sys.executable
+
+CATALOG_CATEGORIES = (
+    ("ALL", "All props", "Every extracted model"),
+    ("stage", "Stage props", "ba / bh / bm props"),
+    ("char", "Characters", "em / pl actors (skinned)"),
+    ("weapon", "Weapons", "wp models"),
+    ("ba", "ba", "Stage props: ba"),
+    ("bh", "bh", "Stage props: bh"),
+    ("bm", "bm", "Stage props: bm"),
+    ("em", "em", "Enemies / NPCs"),
+    ("pl", "pl", "Player / NPC bodies"),
+    ("wp", "wp", "Weapons"),
+    ("it", "it", "Items"),
+    ("et", "et", "Effects / misc"),
+    ("other", "Other", "it / et models"),
+)
+
+_PREVIEWS = None
+_LOAD_TIMER = None
+_POPULATE_ERROR = None
+
+
+def run(script, *args):
+    cmd = [PY, str(TOOLS / script), *map(str, args)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT))
+    print(proc.stdout)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr[-2000:] or f"{script} failed")
+    return proc.stdout
+
+
+class MGR_OT_import_room(bpy.types.Operator):
+    bl_idname = "mgr.import_room"
+    bl_label = "Import Room Meshes"
+    bl_description = "Import SCR meshes with the built-in WMB parser"
+
+    filepath: bpy.props.StringProperty(
+        name="SCR file",
+        subtype="FILE_PATH",
+        default=str(WORK / "rooms/r301.dat/r301.scr"),
+    )
+    wtb_path: bpy.props.StringProperty(
+        name="WTB (optional)",
+        subtype="FILE_PATH",
+        default=str(WORK / "rooms/r301.dtt/r301scr.wtb"),
+    )
+
+    def execute(self, context):
+        from .importer import import_room
+        info = import_room(self.filepath, wtb_path=self.wtb_path)
+        self.report({"INFO"}, f'imported {info["objects"]} objects from {info["models"]} models')
+        return {"FINISHED"}
+
+
+class MGR_OT_import_props(bpy.types.Operator):
+    bl_idname = "mgr.import_props"
+    bl_label = "Import LY2 Props"
+
+    filepath: bpy.props.StringProperty(
+        name="LY2 file", subtype="FILE_PATH",
+        default=str(WORK / "rooms/clean_r301/r301.ly2"))
+    game_dir: bpy.props.StringProperty(
+        name="Game directory", subtype="DIR_PATH",
+        default="D:/Games/MGR_ModCopy")
+    props_dir: bpy.props.StringProperty(
+        name="Extracted props", subtype="DIR_PATH",
+        default="D:/Games/Metal Gear Rising - Revengeance/reversing/addon/catalog/props")
+
+    def execute(self, context):
+        from .props import import_props
+        info = import_props(self.filepath, self.game_dir, self.props_dir,
+                            project_path=str(PROJECT))
+        self.report({"INFO"}, f'props: {info["groups"]} groups, {info["objects"]} objects')
+        return {"FINISHED"}
+
+
+class MGR_OT_export_ly2(bpy.types.Operator):
+    bl_idname = "mgr.export_ly2"
+    bl_label = "Export LY2 Props"
+
+    template: bpy.props.StringProperty(
+        name="Template LY2", subtype="FILE_PATH",
+        default=str(WORK / "rooms/clean_r301/r301.ly2"))
+    out: bpy.props.StringProperty(
+        name="Output LY2", subtype="FILE_PATH",
+        default=str(WORK / "editor/r301_edited.ly2"))
+
+    def execute(self, context):
+        from .ly2_write import build_ly2
+        from . import project
+        bpy.context.view_layer.update()
+        coll = bpy.data.collections.get("MGR_Props")
+        if coll is None:
+            self.report({"ERROR"}, "no MGR_Props collection")
+            return {"CANCELLED"}
+
+        instances = {}
+        entries = []
+        for ob in coll.objects:
+            if ob.type not in ("EMPTY", "MESH"):
+                continue
+            if "mgr_prop" not in ob or "mgr_instance" not in ob:
+                continue
+            key = (str(ob["mgr_prop"]), int(ob["mgr_instance"]))
+            instances.setdefault(key, []).append(ob)
+            entries.append({"id": str(ob["mgr_id"]) if ob.get("mgr_id") else None,
+                            "type": ob.type,
+                            "group": key[0], "instance": key[1]})
+
+        manifest = project.load(PROJECT)
+        plan = project.plan_export(entries, manifest)
+        if plan["errors"]:
+            for line in plan["errors"]:
+                print("MGR ERROR", line)
+            self.report({"ERROR"}, plan["errors"][0])
+            return {"CANCELLED"}
+
+        for rec in manifest["objects"].values():
+            if rec.get("kind") == "prop":
+                rec["present"] = False
+
+        scene = {}
+        for key, ident in plan["bindings"].items():
+            obs = instances[key]
+            handle = next((o for o in obs if o.type == "EMPTY"), obs[0])
+            for o in obs:
+                o["mgr_id"] = ident
+            loc, rot, scale = handle.matrix_world.decompose()
+            scene[key] = ((loc.x, loc.z, -loc.y),
+                          (scale.x, scale.z, scale.y), rot.to_euler().z)
+            project.bind(manifest, ident,
+                         {"kind": "prop", "group": key[0],
+                          "instance": key[1], "present": True})
+        project.save(PROJECT, manifest)
+
+        data = open(self.template, "rb").read()
+        out = build_ly2(data, scene)
+        open(self.out, "wb").write(out)
+        self.report({"INFO"}, f"wrote {len(scene)} LY2 instances "
+                              f"({len(plan['new_ids'])} new ids)")
+        return {"FINISHED"}
+
+
+class MGR_OT_duplicate_prop(bpy.types.Operator):
+    bl_idname = "mgr.duplicate_prop"
+    bl_label = "Duplicate Selected Props"
+
+    def execute(self, context):
+        from . import project
+        coll = bpy.data.collections.get("MGR_Props")
+        if coll is None:
+            return {"CANCELLED"}
+        manifest = project.load(PROJECT)
+        max_idx = {}
+        for ob in coll.objects:
+            if ob.type == "EMPTY" and "mgr_prop" in ob:
+                p = ob["mgr_prop"]
+                max_idx[p] = max(max_idx.get(p, -1), int(ob["mgr_instance"]))
+        made = 0
+        for ob in list(context.selected_objects):
+            if ob.type != "EMPTY" or "mgr_prop" not in ob:
+                continue
+            prop = ob["mgr_prop"]
+            idx = max_idx.get(prop, -1) + 1
+            max_idx[prop] = idx
+            emp = ob.copy()
+            coll.objects.link(emp)
+            emp["mgr_instance"] = idx
+            emp.location = (ob.location.x + 2.0, ob.location.y, ob.location.z)
+            ident = project.mint(manifest, "prop")
+            project.bind(manifest, ident,
+                         {"kind": "prop", "group": str(prop), "instance": idx,
+                          "present": True})
+            emp["mgr_id"] = ident
+            for child in ob.children:
+                new = child.copy()
+                coll.objects.link(new)
+                new.parent = emp
+                new.matrix_parent_inverse = child.matrix_parent_inverse.copy()
+                new["mgr_instance"] = idx
+                new["mgr_id"] = ident
+                new.hide_select = True
+            made += 1
+        project.save(PROJECT, manifest)
+        self.report({"INFO"}, f"duplicated {made} props")
+        return {"FINISHED"}
+
+
+class MGR_OT_delete_prop(bpy.types.Operator):
+    bl_idname = "mgr.delete_prop"
+    bl_label = "Delete Selected Props"
+
+    def execute(self, context):
+        from . import project
+        manifest = project.load(PROJECT)
+        removed = 0
+        for ob in list(context.selected_objects):
+            if ob.type != "EMPTY" or "mgr_prop" not in ob:
+                continue
+            ident = ob.get("mgr_id")
+            if ident:
+                project.forget(manifest, str(ident))
+            for child in list(ob.children):
+                cid = child.get("mgr_id")
+                if cid:
+                    project.forget(manifest, str(cid))
+                bpy.data.objects.remove(child, do_unlink=True)
+            bpy.data.objects.remove(ob, do_unlink=True)
+            removed += 1
+        project.save(PROJECT, manifest)
+        self.report({"INFO"}, f"deleted {removed} props")
+        return {"FINISHED"}
+
+
+class MGR_OT_fix_prop_transforms(bpy.types.Operator):
+    bl_idname = "mgr.fix_prop_transforms"
+    bl_label = "Snap Props To Ground + Yaw Only"
+    bl_description = "Clear tilt and vertical offset; LY2 stores only a yaw rotation"
+
+    def execute(self, context):
+        coll = bpy.data.collections.get("MGR_Props")
+        if coll is None:
+            return {"CANCELLED"}
+        fixed = 0
+        for ob in coll.objects:
+            if ob.type != "EMPTY" or "mgr_prop" not in ob:
+                continue
+            e = ob.matrix_world.to_euler()
+            ob.rotation_mode = "XYZ"
+            # Prop empties keep the (90deg, 0, yaw) base rotation of the
+            # imported meshes; only the yaw is authored (LY2 stores yaw only).
+            ob.rotation_euler = (math.radians(90), 0.0, e.z)
+            ob.location.z = 0.0
+            ob.empty_display_type = "PLAIN_AXES"
+            ob.empty_display_size = 0.5
+            for child in ob.children:
+                child.hide_select = True
+            fixed += 1
+        bpy.context.view_layer.update()
+        self.report({"INFO"}, f"fixed {fixed} prop instances")
+        return {"FINISHED"}
+
+
+class MGR_OT_group_props(bpy.types.Operator):
+    bl_idname = "mgr.group_props"
+    bl_label = "Group Prop Instances"
+    bl_description = "Parent each LY2 prop instance under one empty for easy moving"
+
+    def execute(self, context):
+        coll = bpy.data.collections.get("MGR_Props")
+        if coll is None:
+            return {"CANCELLED"}
+        groups = {}
+        for ob in coll.objects:
+            if ob.type == "MESH" and "mgr_prop" in ob and "mgr_instance" in ob:
+                groups.setdefault((ob["mgr_prop"], int(ob["mgr_instance"])), []).append(ob)
+        made = 0
+        for (prop, idx), obs in groups.items():
+            if obs[0].parent and "mgr_prop" in obs[0].parent:
+                continue
+            emp = bpy.data.objects.new(f"{prop}_{idx}", None)
+            coll.objects.link(emp)
+            emp.matrix_world = obs[0].matrix_world.copy()
+            emp["mgr_prop"] = prop
+            emp["mgr_instance"] = idx
+            ident = obs[0].get("mgr_id")
+            if ident:
+                emp["mgr_id"] = ident
+            inv = emp.matrix_world.inverted()
+            for ob in obs:
+                ob.parent = emp
+                ob.matrix_parent_inverse = inv
+            made += 1
+        self.report({"INFO"}, f"grouped {made} prop instances")
+        return {"FINISHED"}
+
+
+class MGR_OT_toggle_prop_variants(bpy.types.Operator):
+    bl_idname = "mgr.toggle_prop_variants"
+    bl_label = "Toggle Hidden Prop Variants"
+    bl_description = "Show/hide destroyed, duplicate and alternate intact prop meshes"
+
+    def execute(self, context):
+        from .props import hide_variant_viewport
+        coll = bpy.data.collections.get("MGR_Props")
+        if coll is None:
+            self.report({"ERROR"}, "no MGR_Props collection")
+            return {"CANCELLED"}
+        objs = [o for o in coll.all_objects if o.get("mgr_variant")]
+        if not objs:
+            self.report({"INFO"}, "no tagged prop variants")
+            return {"CANCELLED"}
+        # Legacy imports used hide_viewport (monitor icon). Treat that as hidden
+        # and migrate it to the eye icon so H/Alt+H can always reveal it.
+        hidden = all(o.hide_get() or o.hide_viewport for o in objs)
+        for ob in objs:
+            ob.hide_render = False
+            hide_variant_viewport(ob, not hidden)
+        self.report({"INFO"}, f"{'shown' if hidden else 'hidden'} {len(objs)} variant meshes")
+        return {"FINISHED"}
+
+
+def _marker_material(kind):
+    """Return the shared material for a marker kind, restyled in place."""
+    style = MARKER_STYLES[kind]
+    color = tuple(style["color"])
+    name = f"MGR_{kind}"
+    mat = bpy.data.materials.get(name)
+    if mat is None:
+        mat = bpy.data.materials.new(name)
+    mat.diffuse_color = color
+    mat.metallic = 0.0
+    mat.roughness = 0.7
+    mat.use_backface_culling = False
+    tree = mat.node_tree
+    if tree is None:
+        mat.use_nodes = True
+        tree = mat.node_tree
+    if tree is not None:
+        tree.nodes.clear()
+        out = tree.nodes.new("ShaderNodeOutputMaterial")
+        out.location = (320, 0)
+        bsdf = tree.nodes.new("ShaderNodeBsdfPrincipled")
+        bsdf.location = (0, 0)
+        bsdf.inputs["Base Color"].default_value = color
+        bsdf.inputs["Metallic"].default_value = 0.0
+        bsdf.inputs["Roughness"].default_value = 0.7
+        for socket_name in ("Specular IOR Level", "Specular"):
+            socket = bsdf.inputs.get(socket_name)
+            if socket is not None:
+                socket.default_value = 0.0
+        for socket_name in ("Emission Color", "Emission"):
+            socket = bsdf.inputs.get(socket_name)
+            if socket is not None:
+                socket.default_value = color
+                break
+        strength = bsdf.inputs.get("Emission Strength")
+        if strength is not None:
+            strength.default_value = style["emission"]
+        tree.links.new(bsdf.outputs[0], out.inputs["Surface"])
+    mat["mgr_marker_kind"] = kind
+    mat["mgr_marker_color"] = list(color)
+    return mat
+
+
+def _apply_marker_style(ob, style_kind=None):
+    """Force a phase marker object to its palette color in every viewport mode."""
+    style_kind = style_kind or ob.get("mgr_marker_style") or ob.get("mgr_kind")
+    style = MARKER_STYLES.get(style_kind)
+    if style is None:
+        return False
+    mat = _marker_material(style_kind)
+    if ob.data is not None:
+        if ob.data.materials:
+            ob.data.materials[0] = mat
+        else:
+            ob.data.materials.append(mat)
+    ob.color = style["color"]
+    ob.display_type = "SOLID"
+    ob.show_name = True
+    ob.show_wire = True
+    return True
+
+
+def _restyle_markers():
+    count = 0
+    for ob in bpy.data.objects:
+        if ob.type == "MESH" and ob.get("mgr_kind") in MARKER_STYLES:
+            if _apply_marker_style(ob):
+                count += 1
+    return count
+
+
+class MGR_OT_restyle_markers(bpy.types.Operator):
+    bl_idname = "mgr.restyle_markers"
+    bl_label = "Restyle Phase Markers"
+    bl_description = "Reapply the shared enemy/spawn/trigger colors to existing phase markers"
+
+    def execute(self, context):
+        count = _restyle_markers()
+        if count:
+            self.report({"INFO"}, f"restyled {count} phase markers")
+            return {"FINISHED"}
+        self.report({"WARNING"}, "no MGR_Phase markers found")
+        return {"CANCELLED"}
+
+
+class MGR_OT_import_phase(bpy.types.Operator):
+    bl_idname = "mgr.import_phase"
+    bl_label = "Import Phase Markers"
+
+    enemy_path: bpy.props.StringProperty(
+        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_EnemySet.bxm"))
+    sub_path: bpy.props.StringProperty(
+        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_sub.bxm"))
+    trig_path: bpy.props.StringProperty(
+        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_pos.bxm"))
+
+    def execute(self, context):
+        from .phase import read_enemies, read_spawns, read_triggers
+        _restyle_markers()
+        coll = bpy.data.collections.new("MGR_Phase")
+        context.scene.collection.children.link(coll)
+
+        cubes = {}
+
+        def cube_mesh(kind):
+            if kind in cubes:
+                return cubes[kind]
+            me = bpy.data.meshes.new(f"MGR_{kind}")
+            v = [(-.5, -.5, -.5), (.5, -.5, -.5), (.5, .5, -.5), (-.5, .5, -.5),
+                 (-.5, -.5, .5), (.5, -.5, .5), (.5, .5, .5), (-.5, .5, .5),
+                 # forward arrow along +Y
+                 (-.08, .5, -.08), (.08, .5, -.08), (.08, 1.1, -.08), (-.08, 1.1, -.08),
+                 (-.08, .5, .08), (.08, .5, .08), (.08, 1.1, .08), (-.08, 1.1, .08),
+                 (-.3, 1.1, -.3), (.3, 1.1, -.3), (.3, 1.1, .3), (-.3, 1.1, .3),
+                 (0, 1.6, 0)]
+            f = [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1),
+                 (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0),
+                 (8, 9, 10, 11), (9, 13, 14, 10),
+                 (13, 12, 15, 14), (12, 8, 11, 15),
+                 (16, 17, 20), (17, 18, 20), (18, 19, 20), (19, 16, 20),
+                 (16, 19, 18, 17)]
+            me.from_pydata(v, [], f)
+            me.update()
+            me.materials.append(_marker_material(kind))
+            cubes[kind] = me
+            return me
+
+        def add(name, kind, idx, pos, ident, style_kind=None, props=None):
+            style_kind = style_kind or kind
+            ob = bpy.data.objects.new(name, cube_mesh(style_kind))
+            ob.scale = (MARKER_STYLES[style_kind]["size"],) * 3
+            ob.location = (pos[0], -pos[2], pos[1])
+            coll.objects.link(ob)
+            ob["mgr_kind"] = kind
+            ob["mgr_marker_style"] = style_kind
+            ob["mgr_index"] = idx
+            ob["mgr_id"] = str(ident)
+            for key, value in (props or {}).items():
+                ob[key] = value
+            _apply_marker_style(ob, style_kind)
+
+        n = 0
+        for e in read_enemies(open(self.enemy_path, "rb").read()):
+            wave = e.get("group_index") == 1
+            add(f'Enemy_{e["index"]}_{e["id"]}', "enemy", e["index"], e["pos"], e["id"],
+                style_kind="enemy_wave" if wave else "enemy",
+                props={"mgr_enemy_group": e.get("group", ""),
+                       "mgr_enemy_group_index": e.get("group_index", -1),
+                       "mgr_enemy_corps": e.get("corps", -1)})
+            n += 1
+        for s in read_spawns(open(self.sub_path, "rb").read()):
+            add(f'Spawn_{s["index"]}_{s["name"]}', "spawn", s["index"], s["pos"], s["name"])
+            n += 1
+        for t in read_triggers(open(self.trig_path, "rb").read()):
+            add(f'Trigger_{t["index"]}_{t["id"]}', "trigger", t["index"], t["pos"], t["id"])
+            n += 1
+        self.report({"INFO"}, f"imported {n} phase markers")
+        return {"FINISHED"}
+
+
+class MGR_OT_import_areas(bpy.types.Operator):
+    bl_idname = "mgr.import_areas"
+    bl_label = "Import Area Volumes"
+    bl_description = "Preview psca trigger volumes as cages; the custom trigger area is highlighted"
+
+    psca_path: bpy.props.StringProperty(
+        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_psca.bxm"))
+    trigger_ids: bpy.props.StringProperty(
+        name="Trigger area ids", default="14",
+        description="Comma-separated psca area ids to highlight as custom triggers")
+
+    def execute(self, context):
+        from .areas import build_area_preview
+        try:
+            ids = [int(x) for x in self.trigger_ids.replace(";", ",").split(",") if x.strip()]
+        except ValueError:
+            self.report({"ERROR"}, "trigger area ids must be comma-separated integers")
+            return {"CANCELLED"}
+        data = open(self.psca_path, "rb").read()
+        info = build_area_preview(data, trigger_ids=ids)
+        self.report({"INFO"}, f"imported {info['areas']} area volumes "
+                              f"({info['triggers']} custom trigger)")
+        return {"FINISHED"}
+
+
+class MGR_OT_export_phase(bpy.types.Operator):
+    bl_idname = "mgr.export_phase"
+    bl_label = "Export Phase Markers"
+
+    enemy_path: bpy.props.StringProperty(
+        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_EnemySet.bxm"))
+    sub_path: bpy.props.StringProperty(
+        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_sub.bxm"))
+    trig_path: bpy.props.StringProperty(
+        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_pos.bxm"))
+    out_dir: bpy.props.StringProperty(
+        subtype="DIR_PATH", default=str(WORK / "editor/phase_edited"))
+
+    def execute(self, context):
+        from pathlib import Path
+        from .phase import (read_enemies, read_spawns, read_triggers,
+                            write_enemies, write_spawns, write_triggers)
+        coll = bpy.data.collections.get("MGR_Phase")
+        if coll is None:
+            return {"CANCELLED"}
+        originals = {
+            "enemy": {e["index"]: e["pos"] for e in read_enemies(open(self.enemy_path, "rb").read())},
+            "spawn": {s["index"]: s["pos"] for s in read_spawns(open(self.sub_path, "rb").read())},
+            "trigger": {t["index"]: t["pos"] for t in read_triggers(open(self.trig_path, "rb").read())},
+        }
+        groups = {"enemy": {}, "spawn": {}, "trigger": {}}
+        for ob in coll.objects:
+            kind = ob.get("mgr_kind")
+            if kind not in groups:
+                continue
+            idx = int(ob["mgr_index"])
+            loc = ob.location
+            pos = (loc.x, loc.z, -loc.y)
+            old = originals[kind].get(idx)
+            if old is not None and all(abs(a - b) < 1e-4 for a, b in zip(pos, old)):
+                continue
+            groups[kind][idx] = pos
+        out = Path(self.out_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "pe01_EnemySet.bxm").write_bytes(
+            write_enemies(open(self.enemy_path, "rb").read(), groups["enemy"]))
+        (out / "pe01_sub.bxm").write_bytes(
+            write_spawns(open(self.sub_path, "rb").read(), groups["spawn"]))
+        (out / "pe01_pos.bxm").write_bytes(
+            write_triggers(open(self.trig_path, "rb").read(), groups["trigger"]))
+        self.report({"INFO"}, f"exported phase markers to {out}")
+        return {"FINISHED"}
+
+
+class MGR_OT_stamp_material(bpy.types.Operator):
+    bl_idname = "mgr.stamp_material"
+    bl_label = "Stamp Texture On Active Mesh Materials"
+    bl_description = ("Set mgr_tex_hash/mgr_shader/mgr_tint on every material "
+                      "of the active mesh (room WTB index or explicit hash)")
+
+    tex_index: bpy.props.IntProperty(
+        name="Texture index", default=7, min=0, max=10000,
+        description="Index into the room texture bank (see tex_preview/catalog.json)")
+    tex_hash: bpy.props.StringProperty(
+        name="Hash override", default="",
+        description="Hex hash like 69E5767A; overrides the index when set")
+    shader: bpy.props.EnumProperty(
+        name="Shader", items=[
+            ("cnm00_SxvXX", "Vertex-lit opaque", ""),
+            ("cnm00_SxfXX", "Vertex-lit, fog?", ""),
+            ("cnm00_SxXXX", "Specular variant", ""),
+            ("cnm10_SxXXX", "Second family", ""),
+            ("cnm10_SxfXX", "Second family, fog?", ""),
+        ], default="cnm00_SxvXX")
+    emissive: bpy.props.FloatProperty(name="Emissive", default=0.0, min=0.0)
+    use_tint: bpy.props.BoolProperty(
+        name="Tint from diffuse color", default=True,
+        description="Use each material's diffuse color as the WMB tint")
+
+    def execute(self, context):
+        ob = context.active_object
+        if ob is None or ob.type != "MESH":
+            self.report({"ERROR"}, "select a mesh object")
+            return {"CANCELLED"}
+        mats = [m for m in ob.data.materials if m is not None]
+        if not mats:
+            self.report({"ERROR"}, "active mesh has no materials")
+            return {"CANCELLED"}
+        text = self.tex_hash.strip()
+        if text:
+            try:
+                tex_hash = int(text, 16)
+            except ValueError:
+                self.report({"ERROR"}, f"bad hash override {text!r}")
+                return {"CANCELLED"}
+        else:
+            catalog = WORK / "editor/tex_preview/catalog.json"
+            try:
+                entries = json.loads(catalog.read_text(encoding="utf-8"))
+                rec = next(e for e in entries if e["index"] == self.tex_index)
+                tex_hash = int(rec["hash"], 16)
+            except Exception as exc:
+                self.report({"ERROR"}, f"texture index {self.tex_index}: {exc}")
+                return {"CANCELLED"}
+        for m in mats:
+            m["mgr_tex_hash"] = tex_hash
+            m["mgr_shader"] = self.shader
+            m["mgr_emissive"] = float(self.emissive)
+            if self.use_tint:
+                m["mgr_tint"] = [float(c) for c in m.diffuse_color]
+            else:
+                m["mgr_tint"] = [1.0, 1.0, 1.0, 1.0]
+        self.report({"INFO"}, f"stamped {len(mats)} materials with "
+                              f"0x{tex_hash:08X} ({self.shader})")
+        return {"FINISHED"}
+
+
+class MGR_OT_export_new_mesh(bpy.types.Operator):
+    bl_idname = "mgr.export_new_mesh"
+    bl_label = "Export Selected Mesh As New Model"
+
+    name: bpy.props.StringProperty(name="Model name", default="r301_obj_newmesh")
+    template: bpy.props.StringProperty(
+        subtype="FILE_PATH", default=str(WORK / "editor/road4.wmb"))
+    out_dir: bpy.props.StringProperty(
+        subtype="DIR_PATH", default=str(WORK / "editor/newmesh"))
+
+    def execute(self, context):
+        ob = context.active_object
+        if ob is None or ob.type != "MESH":
+            self.report({"ERROR"}, "select a mesh object")
+            return {"CANCELLED"}
+        if not self.name.startswith("r301_"):
+            self.report({"ERROR"}, "model name must start with r301_")
+            return {"CANCELLED"}
+        from .newmesh import export_object
+        info = export_object(ob, self.name, self.template, self.out_dir,
+                             project_path=str(PROJECT))
+        self.report({"INFO"}, f'wrote {info["wmb"]} ({info["triangles"]} tris)')
+        return {"FINISHED"}
+
+
+class MGR_OT_check_project(bpy.types.Operator):
+    bl_idname = "mgr.check_project"
+    bl_label = "Check Project"
+    bl_description = "Validate mgr_ids, prop instances and model files"
+
+    template: bpy.props.StringProperty(
+        name="Template LY2", subtype="FILE_PATH",
+        default=str(WORK / "rooms/clean_r301/r301.ly2"))
+
+    def execute(self, context):
+        from . import project
+        manifest = project.load(PROJECT)
+        groups = None
+        if Path(self.template).exists():
+            groups = project.ly2_group_counts(self.template)
+        report = project.validate(manifest, groups)
+        for line in report["warnings"]:
+            print("MGR WARN", line)
+        for line in report["errors"]:
+            print("MGR ERROR", line)
+        s = report["stats"]
+        summary = (f'{s["props"]} props, {s["models"]} models, '
+                   f'{len(report["warnings"])} warnings')
+        if report["errors"]:
+            self.report({"ERROR"}, f'{len(report["errors"])} errors, {summary}')
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"ok: {summary}")
+        return {"FINISHED"}
+
+
+class MGR_OT_build_install(bpy.types.Operator):
+    bl_idname = "mgr.build_install"
+    bl_label = "Build & Install"
+    bl_description = "Export the scene, stage the room and phase, and launch the game"
+
+    def execute(self, context):
+        import subprocess
+        # Save first so a failed export never loses newly placed props.
+        if bpy.data.filepath:
+            bpy.ops.wm.save_as_mainfile(filepath=bpy.data.filepath)
+        ops = ["export_ly2", "export_phase"]
+        if bpy.data.collections.get("WMB") is not None:
+            ops.insert(0, "export_wmb")
+        for op in ops:
+            try:
+                getattr(bpy.ops.mgr, op)()
+            except Exception as exc:
+                self.report({"ERROR"}, f"{op}: {exc}")
+                return {"CANCELLED"}
+        try:
+            proc = subprocess.run([PY, str(TOOLS / "build_scene.py")],
+                                  capture_output=True, text=True, cwd=str(ROOT))
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        if proc.returncode != 0:
+            self.report({"ERROR"}, (proc.stderr or proc.stdout)[-500:])
+            return {"CANCELLED"}
+        self.report({"INFO"}, "build installed; game launching")
+        return {"FINISHED"}
+
+
+class MGR_OT_import_collision(bpy.types.Operator):
+    bl_idname = "mgr.import_collision"
+    bl_label = "Import Collision JSON"
+
+    def execute(self, context):
+        exec(compile((ADDON_TOOLS / "blender_import_collision.py").read_text(), "blender_import_collision.py", "exec"),
+             {"__name__": "__main__"})
+        self.report({"INFO"}, "collision imported")
+        return {"FINISHED"}
+
+
+class MGR_OT_export_collision(bpy.types.Operator):
+    bl_idname = "mgr.export_collision"
+    bl_label = "Export Collision Edits"
+
+    def execute(self, context):
+        exec(compile((ADDON_TOOLS / "blender_export_collision.py").read_text(), "blender_export_collision.py", "exec"),
+             {"__name__": "__main__"})
+        self.report({"INFO"}, "collision edits exported")
+        return {"FINISHED"}
+
+
+class MGR_OT_export_wmb(bpy.types.Operator):
+    bl_idname = "mgr.export_wmb"
+    bl_label = "Export WMB Vertex Edits"
+
+    def execute(self, context):
+        exec(compile((ADDON_TOOLS / "blender_export_wmb.py").read_text(), "blender_export_wmb.py", "exec"),
+             {"__name__": "__main__"})
+        self.report({"INFO"}, "WMB edits exported")
+        return {"FINISHED"}
+
+
+class MGR_OT_add_box(bpy.types.Operator):
+    bl_idname = "mgr.add_box"
+    bl_label = "Add Collision Box"
+
+    def execute(self, context):
+        col = bpy.data.collections.get("CustomBoxes")
+        if col is None:
+            col = bpy.data.collections.new("CustomBoxes")
+            context.scene.collection.children.link(col)
+        bpy.ops.mesh.primitive_cube_add(size=2, location=(0, 0, 1))
+        ob = context.active_object
+        ob.name = "collision_box"
+        ob["hk_name"] = "_hvk_custom_box"
+        from .collision import style_collision_object
+        style_collision_object(ob, "box")
+        for c in list(ob.users_collection):
+            c.objects.unlink(ob)
+        col.objects.link(ob)
+        return {"FINISHED"}
+
+
+class MGR_PropCatalogItem(bpy.types.PropertyGroup):
+    ident: bpy.props.StringProperty()
+    label: bpy.props.StringProperty()
+    category: bpy.props.StringProperty()
+    status: bpy.props.StringProperty()
+    search: bpy.props.StringProperty()
+    addable: bpy.props.BoolProperty()
+    thumb: bpy.props.StringProperty()
+
+
+def _catalog_previews():
+    global _PREVIEWS
+    if _PREVIEWS is None:
+        _PREVIEWS = bpy.utils.previews.new()
+    return _PREVIEWS
+
+
+def _thumbnail_icon(item):
+    try:
+        key = "prop_" + str(item.ident)
+        previews = _catalog_previews()
+        if key in previews:
+            return previews[key].icon_id
+        path = CATALOG_DIR / f"thumbs/{item.ident}.png"
+        if not path.exists():
+            return 0
+        return previews.load(key, str(path), "IMAGE").icon_id
+    except Exception as exc:
+        print(f"MGR thumbnail error for {item.ident}: {exc}")
+        return 0
+
+
+def _item_matches(item, terms, category, addable_only):
+    if addable_only and not item.addable:
+        return False
+    cat = item.category
+    if category == "stage":
+        if cat not in ("ba", "bh", "bm"):
+            return False
+    elif category == "char":
+        if cat not in ("em", "pl"):
+            return False
+    elif category == "weapon":
+        if cat != "wp":
+            return False
+    elif category == "other":
+        if cat not in ("it", "et"):
+            return False
+    elif category and category != "ALL" and cat != category:
+        return False
+    text = item.search or f"{item.ident} {item.label}".lower()
+    return all(term in text for term in terms)
+
+
+def _query_terms(scene):
+    return [t for t in scene.mgr_catalog_query.lower().replace("_", " ").split()
+            if t]
+
+
+def _selected_catalog_item(scene):
+    idx = scene.mgr_catalog_index
+    items = scene.mgr_catalog_items
+    if not (0 <= idx < len(items)):
+        return None
+    item = items[idx]
+    if not _item_matches(item, _query_terms(scene),
+                         scene.mgr_catalog_category,
+                         scene.mgr_catalog_addable_only):
+        return None
+    return item
+
+
+def _write_panel_error(text):
+    try:
+        path = CATALOG_DIR / "panel_error.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    except Exception:
+        pass
+
+
+class MGR_UL_prop_catalog(bpy.types.UIList):
+    bl_idname = "MGR_UL_prop_catalog"
+
+    def filter_items(self, context, data, propname):
+        try:
+            scene = context.scene
+            terms = _query_terms(scene)
+            category = scene.mgr_catalog_category
+            addable_only = scene.mgr_catalog_addable_only
+            flags = []
+            for item in getattr(data, propname):
+                flags.append(self.bitflag_filter_item if _item_matches(
+                    item, terms, category, addable_only) else 0)
+            return flags, []
+        except Exception as exc:
+            import traceback
+            traceback.print_exc()
+            _write_panel_error("filter_items:\n" + traceback.format_exc())
+            return [], []
+
+    def draw_item(self, context, layout, data, item, icon, active_data,
+                  active_propname, index, *extra):
+        try:
+            if item is None:
+                return
+            row = layout.row(align=True)
+            icon_value = _thumbnail_icon(item)
+            if icon_value:
+                row.label(text=item.label or item.ident, icon_value=icon_value)
+            else:
+                row.label(text=item.label or item.ident, icon="MESH_DATA")
+            sub = row.row(align=True)
+            sub.alignment = "RIGHT"
+            sub.label(text=item.ident)
+            if not item.addable:
+                sub.label(text=item.status, icon="INFO")
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            _write_panel_error("draw_item:\n" + traceback.format_exc())
+            layout.label(text="catalog row draw error", icon="ERROR")
+
+
+class MGR_OT_catalog_reload(bpy.types.Operator):
+    bl_idname = "mgr.catalog_reload"
+    bl_label = "Reload Prop Catalog"
+    bl_description = "Reload catalog.json and refresh thumbnails"
+
+    def execute(self, context):
+        from . import catalog
+        global _PREVIEWS, _POPULATE_ERROR
+        if _PREVIEWS is not None:
+            bpy.utils.previews.remove(_PREVIEWS)
+            _PREVIEWS = None
+        try:
+            catalog.load_catalog(force=True)
+            count = catalog.populate_scene(context.scene)
+            context.scene.mgr_catalog_loaded = bool(count)
+            context.scene.mgr_catalog_index = 0
+            _POPULATE_ERROR = None if count else "catalog.json has no entries"
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            _write_panel_error("reload:\n" + traceback.format_exc())
+            _POPULATE_ERROR = "catalog load failed (see console)"
+            self.report({"ERROR"}, _POPULATE_ERROR)
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"catalog: {count} props")
+        return {"FINISHED"}
+
+
+class MGR_OT_catalog_debug(bpy.types.Operator):
+    bl_idname = "mgr.catalog_debug"
+    bl_label = "Catalog Debug"
+    bl_description = "Print prop-catalog state to the System Console"
+
+    def execute(self, context):
+        from . import catalog
+        scene = context.scene
+        lines = [f"Blender {bpy.app.version_string}",
+                 f"catalog file: {catalog.CATALOG}",
+                 f"catalog exists: {catalog.CATALOG.exists()}"]
+        try:
+            entries = catalog.entries()
+            lines.append(f"catalog entries: {len(entries)}")
+            if entries:
+                lines.append(f"first: {entries[0].get('id')} "
+                             f"{entries[0].get('name')}")
+        except Exception as exc:
+            entries = []
+            lines.append(f"catalog ERROR: {type(exc).__name__}: {exc}")
+        lines.append(f"scene loaded flag: "
+                     f"{getattr(scene, 'mgr_catalog_loaded', 'MISSING')}")
+        items = getattr(scene, "mgr_catalog_items", None)
+        lines.append(f"scene items: {len(items) if items is not None else 'MISSING'}")
+        if items:
+            lines.append(f"first scene item: {items[0].ident} / {items[0].label}")
+        lines.append(f"panel registered: "
+                     f"{hasattr(bpy.types, 'MGR_PT_prop_catalog')}")
+        lines.append(f"thumbs dir: {catalog.THUMBS}")
+        thumbs = list(catalog.THUMBS.glob("*.png"))
+        lines.append(f"thumbnail files: {len(thumbs)}")
+        print("MGR CATALOG DEBUG")
+        for line in lines:
+            print("  " + line)
+        try:
+            path = catalog.CATALOG_DIR / "debug.txt"
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except Exception:
+            pass
+        self.report({"INFO"}, " | ".join(lines))
+        return {"FINISHED"}
+
+
+class MGR_OT_catalog_add(bpy.types.Operator):
+    bl_idname = "mgr.catalog_add"
+    bl_label = "Add Selected Prop To Level"
+    bl_description = ("Create a new LY2 prop instance at the 3D cursor and "
+                      "register it in the project manifest")
+
+    def execute(self, context):
+        from . import catalog
+        scene = context.scene
+        if context.object is not None and context.object.mode != "OBJECT":
+            try:
+                bpy.ops.object.mode_set(mode="OBJECT")
+            except RuntimeError:
+                pass
+        item = _selected_catalog_item(scene)
+        if item is None:
+            self.report({"ERROR"}, "select a catalog prop first")
+            return {"CANCELLED"}
+        entry = catalog.entry_by_id(item.ident)
+        if entry is None:
+            self.report({"ERROR"}, f"{item.ident} is not in the catalog")
+            return {"CANCELLED"}
+        try:
+            info = catalog.add_prop(
+                entry, location=scene.cursor.location,
+                yaw=math.degrees(scene.mgr_catalog_yaw),
+                drop_floor=scene.mgr_catalog_drop_floor,
+                project_path=str(PROJECT))
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        self.report({"INFO"},
+                    f'added {entry["id"]} as {info["group"]}'
+                    f'[{info["instance"]}] ({info["id"] or "untracked"})')
+        return {"FINISHED"}
+
+
+class MGR_OT_catalog_rename(bpy.types.Operator):
+    bl_idname = "mgr.catalog_rename"
+    bl_label = "Rename Catalog Prop"
+    bl_description = "Save a friendlier search name for this catalog entry"
+
+    name: bpy.props.StringProperty(name="Display name", default="")
+
+    def invoke(self, context, event):
+        from . import catalog
+        item = _selected_catalog_item(context.scene)
+        if item is None:
+            self.report({"ERROR"}, "select a catalog prop first")
+            return {"CANCELLED"}
+        entry = catalog.entry_by_id(item.ident)
+        self.name = entry.get("name", "") if entry else item.label
+        return context.window_manager.invoke_props_dialog(self, width=420)
+
+    def execute(self, context):
+        from . import catalog
+        item = _selected_catalog_item(context.scene)
+        if item is None:
+            return {"CANCELLED"}
+        try:
+            name = catalog.save_name(item.ident, self.name)
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        item.label = name
+        entry = catalog.entry_by_id(item.ident)
+        if entry is not None:
+            entry["name"] = name
+            catalog.refresh_search(entry)
+            item.search = entry["search"]
+        self.report({"INFO"}, f"renamed {item.ident} to {name!r}")
+        return {"FINISHED"}
+
+
+class MGR_PT_prop_catalog(bpy.types.Panel):
+    bl_label = "MGR Prop Catalog"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "MGR"
+
+    def draw(self, context):
+        try:
+            self._draw_body(context)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            _write_panel_error("panel draw:\n" + traceback.format_exc())
+            self.layout.label(text="Catalog panel error (see console)",
+                              icon="ERROR")
+
+    def _draw_body(self, context):
+        layout = self.layout
+        scene = context.scene
+        from . import catalog
+        if (not scene.mgr_catalog_loaded
+                or len(scene.mgr_catalog_items) == 0):
+            if not catalog.CATALOG.exists():
+                layout.label(text="No catalog yet", icon="INFO")
+                layout.label(text=str(catalog.CATALOG))
+                layout.operator("mgr.catalog_reload", icon="FILE_REFRESH")
+                return
+            if _POPULATE_ERROR:
+                layout.label(text=_POPULATE_ERROR, icon="ERROR")
+            else:
+                layout.label(text="Loading prop catalog...", icon="SORTTIME")
+            layout.operator("mgr.catalog_reload", icon="FILE_REFRESH")
+            if not _POPULATE_ERROR:
+                _schedule_catalog_populate(scene)
+            return
+
+        row = layout.row(align=True)
+        row.prop(scene, "mgr_catalog_query", text="", icon="VIEWZOOM")
+        row.operator("mgr.catalog_reload", text="", icon="FILE_REFRESH")
+        row.operator("mgr.catalog_debug", text="", icon="CONSOLE")
+        row = layout.row(align=True)
+        row.prop(scene, "mgr_catalog_category", text="")
+        row.prop(scene, "mgr_catalog_addable_only", text="Ready")
+
+        terms = _query_terms(scene)
+        matches = sum(1 for item in scene.mgr_catalog_items
+                      if _item_matches(item, terms,
+                                       scene.mgr_catalog_category,
+                                       scene.mgr_catalog_addable_only))
+        layout.label(text=f"{matches} / {len(scene.mgr_catalog_items)} props"
+                          f"  (v{'.'.join(map(str, bl_info['version']))})")
+        layout.template_list("MGR_UL_prop_catalog", "",
+                             scene, "mgr_catalog_items",
+                             scene, "mgr_catalog_index", rows=9)
+
+        item = _selected_catalog_item(scene)
+        if item is None:
+            layout.label(text="Search by id, name or tag", icon="QUESTION")
+            return
+        entry = catalog.entry_by_id(item.ident)
+        if entry is None:
+            return
+        box = layout.box()
+        split = box.split(factor=0.36)
+        left = split.column()
+        icon_value = _thumbnail_icon(item)
+        if icon_value:
+            left.template_icon(icon_value=icon_value, scale=4.0)
+        else:
+            left.label(text="(no thumbnail)", icon="IMAGE_DATA")
+        info = split.column()
+        info.label(text=entry.get("name", entry["id"]), icon="PROPERTIES")
+        info.label(text=entry["id"])
+        info.label(text=f'{entry["category"]} / {entry["source"]}')
+        if entry.get("status") == "ok":
+            info.label(text=f'{entry["verts"]:,} verts  '
+                            f'{entry["tris"]:,} tris')
+            dims = entry.get("dims") or [0, 0, 0]
+            info.label(text=f"{dims[0]:.2f} x {dims[1]:.2f} x {dims[2]:.2f} m")
+        else:
+            info.label(text=entry.get("status", "unavailable"), icon="ERROR")
+        if entry.get("skinned"):
+            info.label(text="Rigged (preview is static pose)", icon="ARMATURE_DATA")
+        if entry.get("in_room"):
+            info.label(text=f'in room {entry["in_room"]}x', icon="CHECKMARK")
+        row = box.row(align=True)
+        row.prop(scene, "mgr_catalog_yaw", text="Yaw")
+        row.prop(scene, "mgr_catalog_drop_floor", text="Drop to floor")
+        box.operator("mgr.catalog_add", icon="ADD")
+        box.operator("mgr.catalog_rename", icon="FONT_DATA")
+        if not entry.get("addable"):
+            box.label(text="No static mesh; cannot be placed", icon="ERROR")
+        else:
+            box.label(text="Adds an LY2 instance; use Build & Install to "
+                            "stage it.", icon="INFO")
+
+
+class MGR_PT_panel(bpy.types.Panel):
+    bl_label = "MGR Level Editor"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "MGR"
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator("mgr.build_install")
+        layout.operator("mgr.check_project")
+        layout.separator()
+        layout.operator("mgr.import_room")
+        layout.operator("mgr.import_props")
+        layout.operator("mgr.import_phase")
+        layout.operator("mgr.import_areas")
+        layout.operator("mgr.restyle_markers")
+        layout.operator("mgr.import_collision")
+        layout.operator("mgr.export_collision")
+        layout.operator("mgr.export_wmb")
+        layout.operator("mgr.export_new_mesh")
+        layout.operator("mgr.stamp_material")
+        layout.operator("mgr.export_ly2")
+        layout.operator("mgr.export_phase")
+        layout.operator("mgr.group_props")
+        layout.operator("mgr.fix_prop_transforms")
+        layout.operator("mgr.toggle_prop_variants")
+        layout.operator("mgr.duplicate_prop")
+        layout.operator("mgr.delete_prop")
+        layout.separator()
+        layout.operator("mgr.add_box")
+        layout.label(text=f"root: {ROOT.name}")
+
+
+CLASSES = (MGR_PropCatalogItem, MGR_UL_prop_catalog,
+           MGR_OT_catalog_reload, MGR_OT_catalog_debug,
+           MGR_OT_catalog_add, MGR_OT_catalog_rename,
+           MGR_OT_stamp_material, MGR_OT_check_project,
+           MGR_OT_export_new_mesh, MGR_OT_build_install,
+           MGR_OT_import_room, MGR_OT_import_props, MGR_OT_import_phase,
+           MGR_OT_import_areas, MGR_OT_restyle_markers,
+           MGR_OT_import_collision, MGR_OT_export_collision, MGR_OT_export_wmb,
+           MGR_OT_export_ly2, MGR_OT_export_phase,
+           MGR_OT_group_props, MGR_OT_fix_prop_transforms,
+           MGR_OT_duplicate_prop, MGR_OT_delete_prop,
+           MGR_OT_toggle_prop_variants,
+           MGR_OT_add_box, MGR_PT_panel, MGR_PT_prop_catalog)
+
+
+def _select_prop_parent(scene, depsgraph=None):
+    for ob in list(bpy.context.selected_objects):
+        if ob.type != "MESH" or "mgr_prop" not in ob:
+            continue
+        parent = ob.parent
+        if parent is None or "mgr_prop" not in parent:
+            continue
+        ob.select_set(False)
+        parent.select_set(True)
+        bpy.context.view_layer.objects.active = parent
+
+
+def _redraw(self, context):
+    if context.area is not None:
+        context.area.tag_redraw()
+
+
+def _tag_catalog_redraw():
+    try:
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == "VIEW_3D":
+                    area.tag_redraw()
+    except Exception:
+        pass
+
+
+def _populate_catalog_job(scene_name=None):
+    """Populate the per-scene catalog items outside of a draw callback.
+
+    Blender forbids writing to ID data-blocks while a panel is drawing; this
+    runs from a timer/operator/load handler instead.
+    """
+    global _LOAD_TIMER, _POPULATE_ERROR
+    _LOAD_TIMER = None
+    if not hasattr(bpy.types.Scene, "mgr_catalog_items"):
+        return None
+    scene = None
+    try:
+        scene = bpy.context.scene
+    except Exception:
+        scene = None
+    if scene is None and scene_name:
+        scene = bpy.data.scenes.get(scene_name)
+    if scene is None and bpy.data.scenes:
+        scene = bpy.data.scenes[0]
+    if scene is None or not hasattr(scene, "mgr_catalog_items"):
+        return None
+    from . import catalog
+    try:
+        entries = catalog.entries()
+        if not entries:
+            scene.mgr_catalog_items.clear()
+            scene.mgr_catalog_loaded = False
+            _POPULATE_ERROR = "catalog.json has no entries"
+            _tag_catalog_redraw()
+            return None
+        catalog.populate_scene(scene)
+        scene.mgr_catalog_loaded = True
+        _POPULATE_ERROR = None
+        if scene.mgr_catalog_index >= len(scene.mgr_catalog_items):
+            scene.mgr_catalog_index = 0
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        _write_panel_error("populate:\n" + traceback.format_exc())
+        _POPULATE_ERROR = "catalog load failed (see console)"
+    _tag_catalog_redraw()
+    return None
+
+
+def _schedule_catalog_populate(scene=None):
+    global _LOAD_TIMER
+    if _LOAD_TIMER is not None:
+        return
+    scene_name = None
+    try:
+        scene_name = (scene or bpy.context.scene).name
+    except Exception:
+        pass
+    try:
+        _LOAD_TIMER = bpy.app.timers.register(
+            lambda: _populate_catalog_job(scene_name), first_interval=0.05)
+    except Exception as exc:
+        print(f"MGR catalog timer failed: {exc}")
+        _LOAD_TIMER = None
+
+
+def _load_catalog_after_load(*_args):
+    try:
+        _populate_catalog_job()
+    except Exception:
+        _schedule_catalog_populate()
+
+
+def register():
+    for c in CLASSES:
+        bpy.utils.register_class(c)
+    scene = bpy.types.Scene
+    scene.mgr_catalog_items = bpy.props.CollectionProperty(
+        type=MGR_PropCatalogItem)
+    scene.mgr_catalog_index = bpy.props.IntProperty(default=0)
+    scene.mgr_catalog_loaded = bpy.props.BoolProperty(default=False)
+    scene.mgr_catalog_query = bpy.props.StringProperty(
+        name="Search", default="", update=_redraw)
+    scene.mgr_catalog_category = bpy.props.EnumProperty(
+        name="Category", items=CATALOG_CATEGORIES, default="ALL",
+        update=_redraw)
+    scene.mgr_catalog_addable_only = bpy.props.BoolProperty(
+        name="Ready only", default=True, update=_redraw)
+    scene.mgr_catalog_yaw = bpy.props.FloatProperty(
+        name="Yaw", default=0.0, min=-360.0, max=360.0, subtype="ANGLE",
+        description="Yaw applied to the new prop (degrees)")
+    scene.mgr_catalog_drop_floor = bpy.props.BoolProperty(
+        name="Drop to floor", default=True)
+    if _select_prop_parent not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(_select_prop_parent)
+    if _load_catalog_after_load not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_load_catalog_after_load)
+    _schedule_catalog_populate()
+
+
+def unregister():
+    global _PREVIEWS, _LOAD_TIMER, _POPULATE_ERROR
+    if _LOAD_TIMER is not None:
+        try:
+            bpy.app.timers.unregister(_LOAD_TIMER)
+        except Exception:
+            pass
+        _LOAD_TIMER = None
+    _POPULATE_ERROR = None
+    if _select_prop_parent in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_select_prop_parent)
+    if _load_catalog_after_load in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_load_catalog_after_load)
+    if _PREVIEWS is not None:
+        bpy.utils.previews.remove(_PREVIEWS)
+        _PREVIEWS = None
+    for attr in ("mgr_catalog_items", "mgr_catalog_index",
+                 "mgr_catalog_loaded", "mgr_catalog_query",
+                 "mgr_catalog_category", "mgr_catalog_addable_only",
+                 "mgr_catalog_yaw", "mgr_catalog_drop_floor"):
+        try:
+            delattr(bpy.types.Scene, attr)
+        except AttributeError:
+            pass
+    for c in reversed(CLASSES):
+        bpy.utils.unregister_class(c)
+
+
+if __name__ == "__main__":
+    register()

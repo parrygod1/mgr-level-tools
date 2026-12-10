@@ -1,0 +1,115 @@
+"""Phase marker parsing/editing (EnemySet, SubPhase spawns, TriggerPos)."""
+from .bxm import parse, build_tree, serialize, find
+
+
+def _attrs(node):
+    return {k: v for k, v in node.attrs}
+
+
+def _set_attr(node, key, value):
+    for i, (k, _v) in enumerate(node.attrs):
+        if k == key:
+            node.attrs[i] = (key, value)
+            return
+    node.attrs.append((key, value))
+
+
+def _child(node, name):
+    return next((c for c in node.children if c.name == name), None)
+
+
+def _iter_enemies(node, group=None, corps=-1):
+    if node.name == "Corps":
+        corps += 1
+    if node.name == "GroupList":
+        group = _attrs(node).get("name", "")
+    if node.name == "SetInfo":
+        yield node, group or "", corps
+    for child in node.children:
+        yield from _iter_enemies(child, group, corps)
+
+
+def read_enemies(data):
+    parsed = parse(data)
+    tree = build_tree(parsed)
+    out = []
+    for i, (node, group, corps) in enumerate(_iter_enemies(tree)):
+        a = _attrs(node)
+        try:
+            pos = [float(v) for v in a.get("Trans", "").split()]
+        except ValueError:
+            pos = [0.0, 0.0, 0.0]
+        try:
+            group_index = int(group.rsplit("_", 1)[-1])
+        except ValueError:
+            group_index = -1
+        out.append({"index": i, "id": a.get("Id", ""), "type": a.get("SetType", ""),
+                    "pos": pos, "corps": corps, "group": group,
+                    "group_index": group_index})
+    return out
+
+
+def write_enemies(data, edits):
+    parsed = parse(data)
+    tree = build_tree(parsed)
+    for i, (node, _path) in enumerate(find(tree, lambda n: n.name == "SetInfo")):
+        if i in edits:
+            _set_attr(node, "Trans", " ".join(f"{v:.6f}" for v in edits[i]))
+    return serialize(tree, template=parsed)
+
+
+def read_spawns(data):
+    parsed = parse(data)
+    tree = build_tree(parsed)
+    out = []
+    for i, (node, _path) in enumerate(find(tree, lambda n: n.name == "SubPhase")):
+        pp = _child(node, "PlayerPos")
+        if pp is None:
+            continue
+        try:
+            pos = [float(v) for v in pp.value.split()]
+        except ValueError:
+            pos = [0.0, 0.0, 0.0]
+        out.append({"index": i, "name": _attrs(node).get("name", ""), "pos": pos})
+    return out
+
+
+def write_spawns(data, edits):
+    parsed = parse(data)
+    tree = build_tree(parsed)
+    for i, (node, _path) in enumerate(find(tree, lambda n: n.name == "SubPhase")):
+        pp = _child(node, "PlayerPos")
+        if pp is not None and i in edits:
+            pp.value = " ".join(f"{v:.6f}" for v in edits[i])
+    return serialize(tree, template=parsed)
+
+
+def read_triggers(data):
+    parsed = parse(data)
+    tree = build_tree(parsed)
+    out = []
+    for i, (node, _path) in enumerate(find(tree, lambda n: n.name == "TriggerPos")):
+        vals = {}
+        for key in ("eId", "eX", "eY", "eZ"):
+            c = _child(node, key)
+            vals[key] = c.value if c is not None else "0"
+        try:
+            pos = [float(vals["eX"]), float(vals["eY"]), float(vals["eZ"])]
+        except ValueError:
+            pos = [0.0, 0.0, 0.0]
+        out.append({"index": i, "id": vals["eId"], "pos": pos})
+    return out
+
+
+def write_triggers(data, edits):
+    parsed = parse(data)
+    tree = build_tree(parsed)
+    for i, (node, _path) in enumerate(find(tree, lambda n: n.name == "TriggerPos")):
+        if i not in edits:
+            continue
+        pos = edits[i]
+        for key, val in zip(("eX", "eY", "eZ"), pos):
+            c = _child(node, key)
+            if c is not None:
+                c.value = f"{val:.6f}"
+    return serialize(tree, template=parsed)
