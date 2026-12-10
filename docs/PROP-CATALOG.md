@@ -134,7 +134,7 @@ reversing/addon/catalog/thumbs/*.png   128 px previews (1167 files, 25 MB)
 reversing/addon/catalog/debug.txt      written by mgr.catalog_debug
 reversing/addon/catalog/panel_error.txt written on panel/populate errors
 reversing/addon/mgr_level_editor/catalog.py
-reversing/addon/mgr_level_editor/__init__.py  (UIList, panel, operators; v0.2.3)
+reversing/addon/mgr_level_editor/__init__.py  (UIList, panel, operators; v0.2.4)
 findings-prop-catalog-20261210.md
 ```
 
@@ -153,9 +153,11 @@ renderer to redo all thumbnails.
 ## Limitations / next checks
 
 - **Verified in game (2026-12-10)** for `bm0034` and both `ba5041` boxes. The
-  boxes animate via the model's own MOT. Stage props (`ba/bh/bm`) are the
-  intended path; characters and weapons are imported as static meshes and
-  skinned actors show a T-pose.
+  boxes animate via the model's own MOT.
+- Stage props (`ba/bh/bm`) are the intended path; characters and weapons are
+  imported as static meshes and skinned actors show a T-pose. Weapon models
+  (`wp*`) are **not pickups**; pickups are ItemInsta units (see
+  `../addon/docs/PICKUPS.md`).
 - Some ids contain a `_us` suffix; the add tool uses the 6-character LY2 group
   id (`pl0800`, etc.), so the base model is what the game loads.
 - New LY2 groups are written with zero instance metadata; existing template

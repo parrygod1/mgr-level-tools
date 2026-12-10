@@ -1,4 +1,4 @@
-# MGR Level Editor (Blender 5.3 addon, v0.2.3)
+# MGR Level Editor (Blender 5.3 addon, v0.2.4)
 
 Standalone level authoring addon. No MGR2Blender2MGR code is used.
 
@@ -14,6 +14,8 @@ Standalone level authoring addon. No MGR2Blender2MGR code is used.
 - `mgr.catalog_add` — add a catalog model as a new LY2 instance at the cursor.
 - `mgr.catalog_reload` / `mgr.catalog_debug` — reload catalog data / write debug.txt.
 - `mgr.catalog_rename` — save a searchable display name.
+- `mgr.import_items` / `mgr.add_item` / `mgr.export_items` — ItemInsta pickup
+  markers and phase authoring.
 - `mgr.add_box` — collider cube in `CustomBoxes`.
 
 ## Format modules
@@ -26,6 +28,7 @@ Standalone level authoring addon. No MGR2Blender2MGR code is used.
 - `dat.py` — inner DAT container.
 - `importer.py` — textured room import.
 - `props.py` — LY2 prop mesh import.
+- `items.py` — ItemInsta pickup markers + phase unit authoring.
 
 ## Verified
 

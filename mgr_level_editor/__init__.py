@@ -1,7 +1,7 @@
 bl_info = {
     "name": "MGR Level Editor",
     "author": "custom tooling",
-    "version": (0, 2, 3),
+    "version": (0, 2, 4),
     "blender": (5, 3, 0),
     "description": "Metal Gear Rising level authoring helpers (scene, prop catalog, collision, export)",
     "category": "Import-Export",
@@ -693,6 +693,8 @@ class MGR_OT_build_install(bpy.types.Operator):
         ops = ["export_ly2", "export_phase"]
         if bpy.data.collections.get("WMB") is not None:
             ops.insert(0, "export_wmb")
+        if bpy.data.collections.get("MGR_Items") is not None:
+            ops.append("export_items")
         for op in ops:
             try:
                 getattr(bpy.ops.mgr, op)()
@@ -1132,6 +1134,95 @@ class MGR_PT_prop_catalog(bpy.types.Panel):
                             "stage it.", icon="INFO")
 
 
+class MGR_OT_import_items(bpy.types.Operator):
+    bl_idname = "mgr.import_items"
+    bl_label = "Import Pickups (ItemInsta)"
+    bl_description = "Import the phase's ItemInsta pickups into MGR_Items markers"
+
+    def execute(self, context):
+        from . import items
+        try:
+            made = items.import_items(replace=True)
+        except Exception as exc:
+            self.report({"ERROR"}, f"item import failed: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"imported {len(made)} pickup markers")
+        return {"FINISHED"}
+
+
+class MGR_OT_add_item(bpy.types.Operator):
+    bl_idname = "mgr.add_item"
+    bl_label = "Add Pickup At Cursor"
+    bl_description = "Create a new ItemInsta pickup marker at the 3D cursor"
+
+    def execute(self, context):
+        from . import items
+        scene = context.scene
+        raw = (scene.mgr_item_alias if scene.mgr_item_preset == "CUSTOM"
+               else scene.mgr_item_preset)
+        try:
+            alias = int(str(raw), 0)
+            ob = items.add_item(alias, room=scene.mgr_item_room)
+        except Exception as exc:
+            self.report({"ERROR"}, f"add pickup failed: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"added {ob.name}: {items.alias_label(alias)}")
+        return {"FINISHED"}
+
+
+class MGR_OT_export_items(bpy.types.Operator):
+    bl_idname = "mgr.export_items"
+    bl_label = "Export Pickups"
+    bl_description = "Write edited/new ItemInsta units for the phase merge"
+
+    def execute(self, context):
+        from . import items
+        if bpy.data.collections.get(items.COLLECTION) is None:
+            self.report({"WARNING"}, "no MGR_Items collection")
+            return {"CANCELLED"}
+        try:
+            info = items.export_items()
+        except Exception as exc:
+            self.report({"ERROR"}, f"item export failed: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"},
+                    f'pickups: {info["count"]} units ({info["new"]} new) -> '
+                    f'{info["out"]}')
+        return {"FINISHED"}
+
+
+class MGR_PT_items(bpy.types.Panel):
+    bl_label = "MGR Pickups (ItemInsta)"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "MGR"
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+        try:
+            from . import items
+        except Exception as exc:
+            layout.label(text=f"item module error: {exc}", icon="ERROR")
+            return
+        coll = bpy.data.collections.get(items.COLLECTION)
+        count = len([o for o in (coll.objects if coll else [])
+                     if o.type == "EMPTY" and "mgr_item_alias" in o])
+        layout.operator("mgr.import_items", icon="IMPORT")
+        layout.label(text=f"{count} pickup markers")
+        box = layout.box()
+        box.prop(scene, "mgr_item_preset", text="Alias")
+        if scene.mgr_item_preset == "CUSTOM":
+            box.prop(scene, "mgr_item_alias", text="Alias id")
+        box.prop(scene, "mgr_item_room", text="Room")
+        box.operator("mgr.add_item", icon="ADD")
+        layout.operator("mgr.export_items", icon="EXPORT")
+        layout.label(text="Pickups are InstaUnits, not LY2 props", icon="INFO")
+        if scene.mgr_item_preset != "CUSTOM":
+            label = items.alias_label(scene.mgr_item_preset)
+            layout.label(text=label, icon="QUESTION")
+
+
 class MGR_PT_panel(bpy.types.Panel):
     bl_label = "MGR Level Editor"
     bl_space_type = "VIEW_3D"
@@ -1177,7 +1268,9 @@ CLASSES = (MGR_PropCatalogItem, MGR_UL_prop_catalog,
            MGR_OT_group_props, MGR_OT_fix_prop_transforms,
            MGR_OT_duplicate_prop, MGR_OT_delete_prop,
            MGR_OT_toggle_prop_variants,
-           MGR_OT_add_box, MGR_PT_panel, MGR_PT_prop_catalog)
+           MGR_OT_add_box, MGR_PT_panel, MGR_PT_prop_catalog,
+           MGR_OT_import_items, MGR_OT_add_item, MGR_OT_export_items,
+           MGR_PT_items)
 
 
 def _select_prop_parent(scene, depsgraph=None):
@@ -1295,6 +1388,16 @@ def register():
         description="Yaw applied to the new prop (degrees)")
     scene.mgr_catalog_drop_floor = bpy.props.BoolProperty(
         name="Drop to floor", default=True)
+    from . import items as _items
+    scene.mgr_item_preset = bpy.props.EnumProperty(
+        name="Pickup alias", items=_items.ITEM_PRESETS,
+        default="1888087404", update=_redraw)
+    scene.mgr_item_alias = bpy.props.StringProperty(
+        name="Custom alias", default="1888087404",
+        description="Decimal or 0x eAlias value")
+    scene.mgr_item_room = bpy.props.IntProperty(
+        name="Room", default=_items.DEFAULT_ROOM, min=0, max=65535,
+        description="eRoom (r301 -> 769)")
     if _select_prop_parent not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(_select_prop_parent)
     if _load_catalog_after_load not in bpy.app.handlers.load_post:
@@ -1321,7 +1424,8 @@ def unregister():
     for attr in ("mgr_catalog_items", "mgr_catalog_index",
                  "mgr_catalog_loaded", "mgr_catalog_query",
                  "mgr_catalog_category", "mgr_catalog_addable_only",
-                 "mgr_catalog_yaw", "mgr_catalog_drop_floor"):
+                 "mgr_catalog_yaw", "mgr_catalog_drop_floor",
+                 "mgr_item_preset", "mgr_item_alias", "mgr_item_room"):
         try:
             delattr(bpy.types.Scene, attr)
         except AttributeError:

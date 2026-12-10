@@ -213,6 +213,6 @@ robocopy `
   /MIR
 ```
 
-Addon version: 0.2.3. At documentation time the game was not running; the
+Addon version: 0.2.4. At documentation time the game was not running; the
 installed CPK is the `942B1540...` build and the previous verified build
 remains in `reversing/level-structure/patch/rolling-backup/`.

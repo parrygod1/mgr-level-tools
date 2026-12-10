@@ -1,0 +1,398 @@
+"""ItemInsta pickups: import, visualize and author phase item instances.
+
+Static level props are LY2 groups. Pickups (health, ammo, weapons, grenades)
+are separate ``InstaUnit`` records in ``pNNN_ItemInsta.bxm`` inside
+``phe/pNNN.dat``. This module:
+
+* reads the current custom phase's ItemInsta,
+* imports each unit as a visible marker under ``MGR_Items``,
+* lets new pickups be placed at the 3D cursor,
+* exports edited/new units back to ``phase_edited/pe01_ItemInsta.bxm`` for the
+  Build & Install phase merge.
+
+Known alias values come from in-game verification in the p118 work
+(``reversing/p118/alias-catalog.md``); the hash behind eAlias is still
+undecoded, so unknown values are shown by number.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import bpy
+from mathutils import Matrix
+
+from . import bxm
+from .dat import parse_inner_dat
+
+ROOT = Path("D:/Games/Metal Gear Rising - Revengeance")
+WORK = ROOT / "reversing/level-structure/work"
+PHASE = WORK / "phase_current/pe01.dat"
+BUILD_PHASE = WORK / "enemyset/pe01.dat.decompressed"
+EDIT_DIR = WORK / "editor"
+OUT = EDIT_DIR / "phase_edited/pe01_ItemInsta.bxm"
+COLLECTION = "MGR_Items"
+DEFAULT_ROOM = 769  # r301 -> 0x301
+ITEM_SUFFIX = "_iteminsta.bxm"
+
+# Verified in game (p118): see reversing/p118/alias-catalog.md.
+KNOWN_ALIASES = {
+    1888087404: "Homing missile rocket launcher",
+    939576182: "Rocket launcher pickup",
+}
+
+# Dropdown presets. Unverified aliases are offered for testing but are labeled.
+ITEM_PRESETS = [
+    ("1888087404", "Rocket launcher (homing)", "Verified in game"),
+    ("939576182", "Rocket launcher (basic)", "Verified in game"),
+    ("598144365", "Unverified pickup A", "Observed in p310/p410/p510"),
+    ("1893524688", "Unverified pickup B", "Observed in p310/p410/p510"),
+    ("1977049061", "Unverified pickup C", "Observed in p310/p410"),
+    ("367591894", "Unverified pickup D", "Observed in p310/p410"),
+    ("506665947", "Unverified pickup E", "Observed in p310/p510"),
+    ("550416642", "Unverified pickup F", "Observed in p310/p510"),
+    ("1260451758", "Unverified pickup G", "Observed in p310/p510"),
+    ("CUSTOM", "Custom alias...", "Enter a decimal or 0x alias"),
+]
+
+_MESHES = {}
+
+
+def phase_path():
+    return PHASE if PHASE.exists() else BUILD_PHASE
+
+
+def item_blob(path=None):
+    raw = Path(path or phase_path()).read_bytes()
+    entries = parse_inner_dat(raw)
+    entry = next((e for e in entries
+                  if e["name"].lower().endswith(ITEM_SUFFIX)), None)
+    if entry is None:
+        raise ValueError(f"no *{ITEM_SUFFIX} in {path or phase_path()}")
+    return raw[entry["offset"]:entry["offset"] + entry["size"]]
+
+
+def load(path=None):
+    """Return the parsed BXM, logical tree and inner InstaList node."""
+    blob = item_blob(path)
+    parsed = bxm.parse(blob)
+    tree = bxm.build_tree(parsed)
+    inner = tree.children[0] if tree.children else None
+    if inner is None or inner.name != "InstaList":
+        raise ValueError("unexpected ItemInsta tree")
+    return {"blob": blob, "parsed": parsed, "tree": tree, "inner": inner}
+
+
+def fields(unit):
+    return {c.name: c.value for c in unit.children}
+
+
+def units(tree):
+    inner = tree.children[0]
+    return [c for c in inner.children if c.name == "InstaUnit"]
+
+
+def alias_label(alias):
+    try:
+        alias = int(alias)
+    except (TypeError, ValueError):
+        return str(alias)
+    return KNOWN_ALIASES.get(alias, f"Item {alias}")
+
+
+def is_known(alias):
+    try:
+        return int(alias) in KNOWN_ALIASES
+    except (TypeError, ValueError):
+        return False
+
+
+def game_to_blender(pos):
+    """Game (x, y_up, z) -> Blender (x, y, z)."""
+    return (pos[0], -pos[2], pos[1])
+
+
+def blender_to_game(loc):
+    """Blender (x, y, z) -> game (x, y_up, z)."""
+    return (loc[0], loc[2], -loc[1])
+
+
+def _vec3(text):
+    return [float(v) for v in (text or "").split()[:3]]
+
+
+def _num(value):
+    text = f"{float(value):.6f}".rstrip("0").rstrip(".")
+    return text if text not in ("-0", "") else "0"
+
+
+def _set_field(unit, name, value):
+    for child in unit.children:
+        if child.name == name:
+            child.value = str(value)
+            return
+    node = bxm.Node(name, str(value))
+    unit.children.append(node)
+
+
+def ensure_collection():
+    coll = bpy.data.collections.get(COLLECTION)
+    if coll is None:
+        coll = bpy.data.collections.new(COLLECTION)
+        bpy.context.scene.collection.children.link(coll)
+    return coll
+
+
+def clear_items():
+    coll = bpy.data.collections.get(COLLECTION)
+    if coll is None:
+        return 0
+    count = 0
+    for ob in list(coll.objects):
+        bpy.data.objects.remove(ob, do_unlink=True)
+        count += 1
+    return count
+
+
+def _material(known):
+    name = "MGR_Item_Known" if known else "MGR_Item_Unknown"
+    mat = bpy.data.materials.get(name)
+    if mat is not None:
+        return mat
+    color = (1.0, 0.42, 0.05, 1.0) if known else (0.65, 0.68, 0.78, 1.0)
+    mat = bpy.data.materials.new(name)
+    mat.diffuse_color = color
+    mat.metallic = 0.0
+    mat.roughness = 0.55
+    mat.use_nodes = True
+    tree = mat.node_tree
+    if tree is not None:
+        bsdf = tree.nodes.get("Principled BSDF")
+        if bsdf is not None:
+            bsdf.inputs["Base Color"].default_value = color
+            bsdf.inputs["Metallic"].default_value = 0.0
+            bsdf.inputs["Roughness"].default_value = 0.55
+            for key in ("Emission Color", "Emission"):
+                socket = bsdf.inputs.get(key)
+                if socket is not None:
+                    socket.default_value = color
+            socket = bsdf.inputs.get("Emission Strength")
+            if socket is not None:
+                socket.default_value = 0.35
+    return mat
+
+
+def _item_mesh(known):
+    key = bool(known)
+    if key in _MESHES:
+        return _MESHES[key]
+    # Small octahedron; cheap and visible in any viewport shading mode.
+    r = 0.35
+    verts = [(r, 0, 0), (-r, 0, 0), (0, r, 0), (0, -r, 0),
+             (0, 0, r), (0, 0, -r)]
+    faces = [(0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4),
+             (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5)]
+    me = bpy.data.meshes.new(f"MGR_Item_{'Known' if known else 'Unknown'}")
+    me.from_pydata(verts, [], faces)
+    me.update()
+    me.materials.append(_material(known))
+    _MESHES[key] = me
+    return me
+
+
+def _make_item(name, alias, room, eid, src, pos, *, radius=0.5,
+               top_off=0.5, bottom_off=-0.5, yaw=0.0):
+    coll = ensure_collection()
+    empty = bpy.data.objects.new(name, None)
+    coll.objects.link(empty)
+    empty.empty_display_type = "SPHERE"
+    empty.empty_display_size = 0.45
+    empty.show_in_front = True
+    empty.location = game_to_blender(pos)
+    empty.rotation_mode = "XYZ"
+    empty.rotation_euler = (0.0, 0.0, yaw)
+    empty.color = ((1.0, 0.42, 0.05, 1.0) if is_known(alias)
+                   else (0.65, 0.68, 0.78, 1.0))
+    empty["mgr_item"] = 1
+    empty["mgr_item_src"] = int(src)
+    empty["mgr_item_alias"] = int(alias)
+    empty["mgr_item_id"] = int(eid)
+    empty["mgr_item_room"] = int(room)
+    empty["mgr_item_name"] = alias_label(alias)
+    empty["mgr_item_radius"] = float(radius)
+    empty["mgr_item_top_off"] = float(top_off)
+    empty["mgr_item_bottom_off"] = float(bottom_off)
+    empty["mgr_item_yaw0"] = 0.0
+    empty["mgr_item_orig_x"] = float(pos[0])
+    empty["mgr_item_orig_y"] = float(pos[1])
+    empty["mgr_item_orig_z"] = float(pos[2])
+    empty["mgr_item_orig_top"] = float(pos[1] + top_off)
+    empty["mgr_item_orig_bottom"] = float(pos[1] + bottom_off)
+    empty["mgr_item_orig_alias"] = int(alias)
+    empty["mgr_item_orig_room"] = int(room)
+
+    mesh_ob = bpy.data.objects.new(name + "_gizmo", _item_mesh(is_known(alias)))
+    coll.objects.link(mesh_ob)
+    mesh_ob.parent = empty
+    mesh_ob.matrix_parent_inverse = Matrix.Identity(4)
+    mesh_ob.location = (0.0, 0.0, 0.0)
+    mesh_ob.hide_select = True
+    mesh_ob["mgr_item"] = 1
+    mesh_ob["mgr_item_src"] = int(src)
+    return empty
+
+
+def import_items(path=None, replace=True):
+    """Import the phase's ItemInsta units into MGR_Items markers."""
+    data = load(path)
+    if replace:
+        clear_items()
+    created = []
+    for i, unit in enumerate(units(data["tree"])):
+        f = fields(unit)
+        pos = _vec3(f.get("ePos"))
+        top = float(f.get("Top", pos[1] + 0.5))
+        bottom = float(f.get("Bottom", pos[1] - 0.5))
+        radius = float(f.get("Radius", 0.5))
+        alias = int(f.get("eAlias", 0))
+        eid = int(f.get("eId", i))
+        room = int(f.get("eRoom", DEFAULT_ROOM))
+        name = f"item_{eid:02d}_{alias}"
+        created.append(_make_item(
+            name, alias, room, eid, i, pos, radius=radius,
+            top_off=top - pos[1], bottom_off=bottom - pos[1]))
+    return created
+
+
+def add_item(alias, room=DEFAULT_ROOM, location=None, name=None):
+    """Create a new pickup marker at the 3D cursor (or ``location``)."""
+    alias = int(alias)
+    coll = ensure_collection()
+    if location is None:
+        location = bpy.context.scene.cursor.location
+    game = blender_to_game(location)
+    existing = [o for o in coll.objects
+                if o.type == "EMPTY" and int(o.get("mgr_item_src", 0)) < 0]
+    label = name or f"item_new_{len(existing) + 1:02d}_{alias}"
+    return _make_item(label, alias, room, -1, -1, game)
+
+
+def _update_unit(unit, ob):
+    f = fields(unit)
+    pos = blender_to_game(ob.location)
+    old_tail = (f.get("oldTrans", "").split() + ["0"])[3]
+    epos_tail = (f.get("ePos", "").split() + ["1"])[3]
+    _set_field(unit, "oldTrans",
+               f"{_num(pos[0])} {_num(pos[1])} {_num(pos[2])} {old_tail}")
+    _set_field(unit, "ePos",
+               f"{_num(pos[0])} {_num(pos[1])} {_num(pos[2])} {epos_tail}")
+    orig_y = float(ob.get("mgr_item_orig_y", pos[1]))
+    orig_top = float(ob.get("mgr_item_orig_top", pos[1] + 0.5))
+    orig_bottom = float(ob.get("mgr_item_orig_bottom", pos[1] - 0.5))
+    dy = pos[1] - orig_y
+    _set_field(unit, "Top", _num(orig_top + dy))
+    _set_field(unit, "Bottom", _num(orig_bottom + dy))
+    _set_field(unit, "Radius", _num(ob.get("mgr_item_radius", 0.5)))
+    _set_field(unit, "eAlias", int(ob.get("mgr_item_alias", f.get("eAlias", 0))))
+    _set_field(unit, "eRoom", int(ob.get("mgr_item_room", f.get("eRoom", DEFAULT_ROOM))))
+    yaw = float(ob.rotation_euler.z)
+    if abs(yaw - float(ob.get("mgr_item_yaw0", 0.0))) > 1e-4:
+        _set_field(unit, "eRot", f"0 {_num(yaw)} 0 1")
+
+
+def _changed(ob):
+    """True when the marker differs from the unit it was imported from."""
+    loc = blender_to_game(ob.location)
+    orig = (float(ob.get("mgr_item_orig_x", loc[0])),
+            float(ob.get("mgr_item_orig_y", loc[1])),
+            float(ob.get("mgr_item_orig_z", loc[2])))
+    if any(abs(loc[i] - orig[i]) > 1e-5 for i in range(3)):
+        return True
+    if int(ob.get("mgr_item_alias", 0)) != int(ob.get("mgr_item_orig_alias", 0)):
+        return True
+    if int(ob.get("mgr_item_room", DEFAULT_ROOM)) != int(ob.get("mgr_item_orig_room", DEFAULT_ROOM)):
+        return True
+    if abs(float(ob.rotation_euler.z) - float(ob.get("mgr_item_yaw0", 0.0))) > 1e-4:
+        return True
+    return False
+
+
+def _fill_new_unit(unit, ob, eid):
+    f = fields(unit)
+    pos = blender_to_game(ob.location)
+    room = int(ob.get("mgr_item_room", f.get("eRoom", DEFAULT_ROOM)))
+    _set_field(unit, "eId", eid)
+    _set_field(unit, "eAlias", int(ob["mgr_item_alias"]))
+    _set_field(unit, "eRoom", room)
+    _set_field(unit, "oldTrans", f"{_num(pos[0])} {_num(pos[1])} {_num(pos[2])} 0")
+    _set_field(unit, "ePos", f"{_num(pos[0])} {_num(pos[1])} {_num(pos[2])} 1")
+    _set_field(unit, "eRot", f"0 {_num(ob.rotation_euler.z)} 0 1")
+    _set_field(unit, "Top", _num(pos[1] + 0.5))
+    _set_field(unit, "Bottom", _num(pos[1] - 0.5))
+    _set_field(unit, "Radius", "0.5")
+    _set_field(unit, "Type", "1")
+    _set_field(unit, "Flag", "0")
+    _set_field(unit, "PreCheckRadiusSqr", "0")
+    _set_field(unit, "Trans", "0 0 0 1")
+    _set_field(unit, "RoomOffset", "0 0 0 1")
+    _set_field(unit, "eAreaOffset", "0 0 0 1")
+    _set_field(unit, "eFlag", "0")
+    _set_field(unit, "eRepop", "0")
+    _set_field(unit, "eNextPhase", "4294967295")
+    _set_field(unit, "eWork1", "0")
+    _set_field(unit, "eWork2", "0")
+    _set_field(unit, "eWorkf1", "0")
+    _set_field(unit, "eWorkf2", "0")
+    _set_field(unit, "eDiff", "4294967295")
+
+
+def export_items(out_path=OUT, path=None):
+    """Apply marker edits and write the phase_edited ItemInsta BXM."""
+    data = load(path)
+    inner = data["inner"]
+    base_units = [c for c in inner.children if c.name == "InstaUnit"]
+    coll = bpy.data.collections.get(COLLECTION)
+    objects = [o for o in (coll.objects if coll else [])
+               if o.type == "EMPTY" and "mgr_item_alias" in o]
+    by_src = {}
+    new_objects = []
+    for ob in objects:
+        src = int(ob.get("mgr_item_src", -1))
+        if src >= 0:
+            by_src[src] = ob
+        else:
+            new_objects.append(ob)
+
+    max_id = 0
+    for unit in base_units:
+        try:
+            max_id = max(max_id, int(fields(unit).get("eId", 0)))
+        except ValueError:
+            pass
+
+    kept = []
+    for i, unit in enumerate(base_units):
+        ob = by_src.get(i)
+        if ob is None:
+            continue  # user deleted the marker -> drop the unit
+        if _changed(ob):
+            _update_unit(unit, ob)
+        kept.append(unit)
+
+    template = base_units[0] if base_units else None
+    if new_objects and template is None:
+        raise ValueError("no existing InstaUnit to use as a template")
+    for ob in sorted(new_objects, key=lambda o: o.name):
+        max_id += 1
+        unit = template.clone()
+        bxm.clear_orig(unit)
+        _fill_new_unit(unit, ob, max_id)
+        kept.append(unit)
+
+    inner.children = kept
+    blob = bxm.serialize(data["tree"], data["parsed"])
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(blob)
+    return {"count": len(kept), "base": len(base_units),
+            "new": len(new_objects), "out": str(out), "size": len(blob)}

@@ -4,14 +4,16 @@ Top-level home for Blender addon development and the searchable prop catalog.
 This module is consumed by level authoring in `../level-structure/`, but it is
 independent of any single level.
 
-Status: 2026-12-10. Addon v0.2.3. Prop catalog (1322 models) and the
-add-as-LY2-instance flow are verified in game (`bm0034`, `ba5041`).
+Status: 2026-12-10. Addon v0.2.4. Prop catalog (1322 models) and the
+add-as-LY2-instance flow are verified in game (`bm0034`, `ba5041`). ItemInsta
+pickups (health/ammo/weapons) now import, add, and export through the phase.
 
 ## Layout
 
 ```text
 addon/
   mgr_level_editor/        Blender 5.3 addon package
+    items.py               ItemInsta pickup import/add/export
   tools/
     build_prop_catalog.py  CPK scan + DAT extraction + WMB stats
     render_prop_previews.py headless Blender thumbnail renderer
@@ -29,6 +31,7 @@ addon/
     panel_error.txt        written on panel/populate errors
   docs/
     PROP-CATALOG.md        user guide: panel, add flow, builds, troubleshooting
+    PICKUPS.md             ItemInsta pickups: import, add, export, aliases
     findings-prop-catalog-20261210.md  implementation and verification notes
 ```
 
@@ -69,6 +72,19 @@ to search, preview, add, and rename props.
 See `docs/PROP-CATALOG.md` for the full workflow and
 `docs/findings-prop-catalog-20261210.md` for internals.
 
+## Pickups (ItemInsta)
+
+The **MGR Pickups (ItemInsta)** panel imports the phase's 9 existing pickups as
+markers under `MGR_Items`, lets new pickups be placed at the cursor, and exports
+the edited/new units to `phase_edited/pe01_ItemInsta.bxm`. Build & Install
+passes that file into the phase merge.
+
+Pickups are **not** LY2 props: `wp1010` / `wp10A0` are weapon meshes, not
+pickable item entities. Verified aliases currently: `1888087404` (homing
+missile rocket launcher) and `939576182` (basic rocket launcher).
+
+See `docs/PICKUPS.md`.
+
 ## Constraints
 
 - Catalog population must not run in `Panel.draw()` (Blender forbids Scene ID
@@ -77,6 +93,9 @@ See `docs/PROP-CATALOG.md` for the full workflow and
   children are not selectable, the empty is the handle.
 - New LY2 groups are appended by `ly2_write.py`. Model-side `.mot` animation
   plays automatically (`ba5041`); the Blender preview is static.
+- Pickup markers store `eAlias`/`eRoom`; exporting untouched units is
+  byte-identical. The phase DAT has ~8.8 KB tail slack (~25 new units); beyond
+  that, `stage_phase_merge.py` needs `repack_var`.
 - The add operator never launches the game; **Build & Install** stages and
   launches.
 
