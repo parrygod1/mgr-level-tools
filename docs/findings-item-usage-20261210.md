@@ -85,7 +85,6 @@ The three risky additions are `DLC3_BladeKnife`, `EneLoop` and `Pepshi`.
 
 - `[UNUSED]` / `[DLC-only]` appended to the item label.
 - `mgr.add_item` refuses risky aliases unless `Allow risky item` is enabled.
-- **Remove Risky Pickups** deletes all risky markers in one click.
 - **Delete Selected Pickup** removes the active marker and gizmo.
 - Import/export of existing units is unchanged.
 

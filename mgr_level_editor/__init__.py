@@ -1221,22 +1221,6 @@ class MGR_OT_delete_item(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class MGR_OT_remove_risky_items(bpy.types.Operator):
-    bl_idname = "mgr.remove_risky_items"
-    bl_label = "Remove Risky Pickups"
-    bl_description = "Remove pickup markers that no base phase uses or that are DLC-only"
-
-    def execute(self, context):
-        from . import items
-        removed = items.remove_risky()
-        if not removed:
-            self.report({"INFO"}, "no risky pickup markers")
-            return {"FINISHED"}
-        self.report({"INFO"}, f"removed {len(removed)} risky pickup(s): "
-                             f"{', '.join(removed)}")
-        return {"FINISHED"}
-
-
 class MGR_PT_items(bpy.types.Panel):
     bl_label = "MGR Pickups (ItemInsta)"
     bl_space_type = "VIEW_3D"
@@ -1281,9 +1265,7 @@ class MGR_PT_items(bpy.types.Panel):
             box.label(text=f"{tag}: not safe in this phase", icon="ERROR")
         box.operator("mgr.add_item", icon="ADD")
         layout.operator("mgr.export_items", icon="EXPORT")
-        row = layout.row(align=True)
-        row.operator("mgr.delete_item", icon="TRASH")
-        row.operator("mgr.remove_risky_items", icon="CANCEL")
+        layout.operator("mgr.delete_item", icon="TRASH")
         layout.label(text="Pickups are InstaUnits, not LY2 props", icon="INFO")
         if scene.mgr_item_preset != "CUSTOM":
             label = items.alias_label(scene.mgr_item_preset)
@@ -1337,8 +1319,7 @@ CLASSES = (MGR_PropCatalogItem, MGR_UL_prop_catalog,
            MGR_OT_toggle_prop_variants,
            MGR_OT_add_box, MGR_PT_panel, MGR_PT_prop_catalog,
            MGR_OT_import_items, MGR_OT_add_item, MGR_OT_export_items,
-           MGR_OT_delete_item, MGR_OT_remove_risky_items,
-           MGR_PT_items)
+           MGR_OT_delete_item, MGR_PT_items)
 
 
 def _select_prop_parent(scene, depsgraph=None):

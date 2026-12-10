@@ -319,24 +319,6 @@ def remove_marker(empty):
     return name
 
 
-def remove_risky():
-    """Delete markers whose alias is unused or DLC-only in shipped levels."""
-    coll = bpy.data.collections.get(COLLECTION)
-    if coll is None:
-        return []
-    empties = [o for o in coll.objects
-               if o.type == "EMPTY" and "mgr_item_alias" in o]
-    removed = []
-    for ob in empties:
-        try:
-            alias = int(ob.get("mgr_item_alias", 0))
-        except (ReferenceError, TypeError, ValueError):
-            continue
-        if alias_risky(alias):
-            removed.append(remove_marker(ob))
-    return removed
-
-
 def _material(known):
     name = "MGR_Item_Known" if known else "MGR_Item_Unknown"
     mat = bpy.data.materials.get(name)
