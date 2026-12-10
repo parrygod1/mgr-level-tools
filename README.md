@@ -18,6 +18,7 @@ addon/
     build_prop_catalog.py  CPK scan + DAT extraction + WMB stats
     render_prop_previews.py headless Blender thumbnail renderer
     build_item_aliases.py  core.dat/itemlist.bxm -> catalog/items.json
+    build_item_usage.py    shipped-phase scan -> catalog/item_usage.json
     extract_props.py       LY2 room prop DAT/DTT extractor
     blender_import_collision.py
     blender_export_collision.py
@@ -25,6 +26,7 @@ addon/
   catalog/
     catalog.json           1322 entries (source of truth for the UI)
     items.json             31 ItemInsta aliases -> names/types
+    item_usage.json        which aliases shipped phases actually use
     names_seed.json        archived community model list
     names_user.json        curated / renamed overrides
     thumbs/<id>.png        1167 x 128 px previews
@@ -36,6 +38,7 @@ addon/
     PICKUPS.md             ItemInsta pickups: import, add, export, aliases
     findings-prop-catalog-20261210.md  implementation and verification notes
     findings-item-aliases-20261210.md  core.dat/itemlist.bxm alias decode
+    findings-item-usage-20261210.md    shipped-phase usage / risky aliases
 ```
 
 The level build/install chain (`build_scene.py`, `stage_blender_level.py`,
@@ -86,6 +89,10 @@ Pickups are **not** LY2 props: `wp1010` / `wp10A0` are weapon meshes, not
 pickable item entities. Item names come from the game's `itemlist.bxm`
 (`core.dat`) via `catalog/items.json`: LifePack, EnergyPack, RPG, Stinger,
 grenades, money chips, HDD/VR upgrades, etc.
+
+`catalog/item_usage.json` marks aliases that no shipped phase uses (`[UNUSED]`)
+or that only DLC phases use (`[DLC-only]`). Those are blocked from adding unless
+**Allow risky item** is checked.
 
 See `docs/PICKUPS.md`. Alias names come from
 `core.dat` -> `itemlist.bxm`; the decode is documented in

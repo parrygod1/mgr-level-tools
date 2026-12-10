@@ -1166,6 +1166,15 @@ class MGR_OT_add_item(bpy.types.Operator):
                else scene.mgr_item_preset)
         try:
             alias = int(str(raw), 0)
+        except Exception as exc:
+            self.report({"ERROR"}, f"bad alias: {exc}")
+            return {"CANCELLED"}
+        if items.alias_risky(alias) and not scene.mgr_item_allow_unused:
+            self.report({"ERROR"},
+                        f"{items.alias_label(alias)} is {items.alias_tag(alias)} "
+                        "in shipped levels; enable 'Allow risky item' to add it")
+            return {"CANCELLED"}
+        try:
             ob = items.add_item(alias, room=scene.mgr_item_room)
         except Exception as exc:
             self.report({"ERROR"}, f"add pickup failed: {exc}")
@@ -1192,6 +1201,39 @@ class MGR_OT_export_items(bpy.types.Operator):
         self.report({"INFO"},
                     f'pickups: {info["count"]} units ({info["new"]} new) -> '
                     f'{info["out"]}')
+        return {"FINISHED"}
+
+
+class MGR_OT_delete_item(bpy.types.Operator):
+    bl_idname = "mgr.delete_item"
+    bl_label = "Delete Selected Pickup"
+    bl_description = "Remove the active pickup marker and its preview gizmo"
+
+    def execute(self, context):
+        from . import items
+        ob = context.active_object
+        empty = ob if ob and ob.type == "EMPTY" else (ob.parent if ob else None)
+        if empty is None or "mgr_item_alias" not in empty:
+            self.report({"ERROR"}, "select a pickup marker first")
+            return {"CANCELLED"}
+        name = items.remove_marker(empty)
+        self.report({"INFO"}, f"removed {name}")
+        return {"FINISHED"}
+
+
+class MGR_OT_remove_risky_items(bpy.types.Operator):
+    bl_idname = "mgr.remove_risky_items"
+    bl_label = "Remove Risky Pickups"
+    bl_description = "Remove pickup markers that no base phase uses or that are DLC-only"
+
+    def execute(self, context):
+        from . import items
+        removed = items.remove_risky()
+        if not removed:
+            self.report({"INFO"}, "no risky pickup markers")
+            return {"FINISHED"}
+        self.report({"INFO"}, f"removed {len(removed)} risky pickup(s): "
+                             f"{', '.join(removed)}")
         return {"FINISHED"}
 
 
@@ -1226,8 +1268,22 @@ class MGR_PT_items(bpy.types.Panel):
         room = scene.mgr_item_room
         box.prop(scene, "mgr_item_room", text=f"Room {room} (r{room:03x})")
         box.label(text="769 = r301, 770 = r302", icon="INFO")
+        raw_alias = (scene.mgr_item_alias if scene.mgr_item_preset == "CUSTOM"
+                     else scene.mgr_item_preset)
+        try:
+            risky = items.alias_risky(int(str(raw_alias), 0))
+            tag = items.alias_tag(int(str(raw_alias), 0))
+        except (TypeError, ValueError):
+            risky = False
+            tag = ""
+        if risky:
+            box.prop(scene, "mgr_item_allow_unused", text="Allow risky item")
+            box.label(text=f"{tag}: not safe in this phase", icon="ERROR")
         box.operator("mgr.add_item", icon="ADD")
         layout.operator("mgr.export_items", icon="EXPORT")
+        row = layout.row(align=True)
+        row.operator("mgr.delete_item", icon="TRASH")
+        row.operator("mgr.remove_risky_items", icon="CANCEL")
         layout.label(text="Pickups are InstaUnits, not LY2 props", icon="INFO")
         if scene.mgr_item_preset != "CUSTOM":
             label = items.alias_label(scene.mgr_item_preset)
@@ -1281,6 +1337,7 @@ CLASSES = (MGR_PropCatalogItem, MGR_UL_prop_catalog,
            MGR_OT_toggle_prop_variants,
            MGR_OT_add_box, MGR_PT_panel, MGR_PT_prop_catalog,
            MGR_OT_import_items, MGR_OT_add_item, MGR_OT_export_items,
+           MGR_OT_delete_item, MGR_OT_remove_risky_items,
            MGR_PT_items)
 
 
@@ -1414,6 +1471,10 @@ def _ensure_item_props():
         scene.mgr_item_room = bpy.props.IntProperty(
             name="Room", default=769, min=0, max=65535,
             description="eRoom: numeric room name (r301 = 769, r302 = 770)")
+    if not hasattr(scene, "mgr_item_allow_unused"):
+        scene.mgr_item_allow_unused = bpy.props.BoolProperty(
+            name="Allow risky items", default=False,
+            description="Allow items not used by base phases or DLC-only items")
 
 
 _ENSURE_TIMER = None
@@ -1501,7 +1562,8 @@ def unregister():
                  "mgr_catalog_loaded", "mgr_catalog_query",
                  "mgr_catalog_category", "mgr_catalog_addable_only",
                  "mgr_catalog_yaw", "mgr_catalog_drop_floor",
-                 "mgr_item_preset", "mgr_item_alias", "mgr_item_room"):
+                 "mgr_item_preset", "mgr_item_alias", "mgr_item_room",
+                 "mgr_item_allow_unused"):
         try:
             delattr(bpy.types.Scene, attr)
         except AttributeError:

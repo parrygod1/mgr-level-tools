@@ -34,6 +34,7 @@ BUILD_PHASE = WORK / "enemyset/pe01.dat.decompressed"
 EDIT_DIR = WORK / "editor"
 OUT = EDIT_DIR / "phase_edited/pe01_ItemInsta.bxm"
 ALIASES_PATH = ADDON / "catalog/items.json"
+USAGE_PATH = ADDON / "catalog/item_usage.json"
 COLLECTION = "MGR_Items"
 DEFAULT_ROOM = 769  # r301 -> 0x301
 ITEM_SUFFIX = "_iteminsta.bxm"
@@ -80,6 +81,7 @@ NOTES = {
 }
 
 _ALIASES = None
+_USAGE = None
 _MESHES = {}
 
 
@@ -113,13 +115,71 @@ def alias_entry(alias):
         return None
 
 
+def usage():
+    """Load alias usage from shipped phases (cached)."""
+    global _USAGE
+    if _USAGE is not None:
+        return _USAGE
+    data = {}
+    if USAGE_PATH.exists():
+        try:
+            doc = json.loads(USAGE_PATH.read_text(encoding="utf-8"))
+            for key, rec in doc.get("aliases", {}).items():
+                try:
+                    data[int(key)] = rec
+                except (TypeError, ValueError):
+                    continue
+        except Exception as exc:
+            print(f"MGR item usage table error: {exc}")
+    _USAGE = data
+    return data
+
+
+def usage_entry(alias):
+    try:
+        return usage().get(int(alias))
+    except (TypeError, ValueError):
+        return None
+
+
+def alias_used(alias):
+    rec = usage_entry(alias)
+    return True if rec is None else bool(rec.get("used"))
+
+
+def alias_dlc_only(alias):
+    rec = usage_entry(alias)
+    return bool(rec.get("dlc_only")) if rec else False
+
+
+def alias_risky(alias):
+    """True for aliases the shipped base phases never place (or DLC-only)."""
+    rec = usage_entry(alias)
+    if rec is None:
+        return False
+    return (not rec.get("used")) or bool(rec.get("dlc_only"))
+
+
+def alias_tag(alias):
+    if not alias_used(alias):
+        return "UNUSED"
+    if alias_dlc_only(alias):
+        return "DLC-only"
+    return ""
+
+
 def alias_label(alias):
     entry = alias_entry(alias)
     if entry is None:
         return f"Item {alias}"
     label = entry.get("disp") or f"Item {alias}"
     note = NOTES.get(int(alias))
-    return f"{label} — {note}" if note else label
+    if note:
+        label = f"{label} — {note}"
+    tag = alias_tag(alias)
+    if tag:
+        label = f"{label} [{tag}]"
+    return label
 
 
 def alias_slug(alias):
@@ -141,12 +201,17 @@ def presets():
         note = NOTES.get(alias)
         if note:
             label = f"{label} — {note}"
+        tag = alias_tag(alias)
+        if tag:
+            label = f"{label} [{tag}]"
         if label in used:
             label = f"{label} [{entry.get('alias_hex', alias)}]"
         used.add(label)
         desc = f'{entry.get("type_name", "item")}: {entry.get("name", "")}'
         if entry.get("obj"):
             desc += f' ({entry["obj"]})'
+        if tag:
+            desc += f"; {tag} in shipped levels"
         out.append((str(alias), label, desc))
     out.append(("CUSTOM", "Custom alias...", "Enter a decimal or 0x alias"))
     return out
@@ -243,6 +308,33 @@ def clear_cache():
     """Forget cached meshes; call after opening another .blend."""
     global _MESHES
     _MESHES = {}
+
+
+def remove_marker(empty):
+    """Remove one marker and its gizmo child."""
+    name = empty.name
+    for child in list(empty.children):
+        bpy.data.objects.remove(child, do_unlink=True)
+    bpy.data.objects.remove(empty, do_unlink=True)
+    return name
+
+
+def remove_risky():
+    """Delete markers whose alias is unused or DLC-only in shipped levels."""
+    coll = bpy.data.collections.get(COLLECTION)
+    if coll is None:
+        return []
+    empties = [o for o in coll.objects
+               if o.type == "EMPTY" and "mgr_item_alias" in o]
+    removed = []
+    for ob in empties:
+        try:
+            alias = int(ob.get("mgr_item_alias", 0))
+        except (ReferenceError, TypeError, ValueError):
+            continue
+        if alias_risky(alias):
+            removed.append(remove_marker(ob))
+    return removed
 
 
 def _material(known):
