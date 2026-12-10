@@ -102,6 +102,10 @@ See `docs/PICKUPS.md`. Alias names come from
 - Pickup markers store `eAlias`/`eRoom`; exporting untouched units is
   byte-identical. The phase DAT has ~8.8 KB tail slack (~25 new units); beyond
   that, `stage_phase_merge.py` needs `repack_var`.
+- After updating the addon in a running Blender, disable/enable it once (or
+  restart Blender). The Pickups panel shows a reload message if its Scene
+  properties are missing; `_ensure_item_props()` also repairs a partial
+  script reload automatically.
 - The add operator never launches the game; **Build & Install** stages and
   launches.
 

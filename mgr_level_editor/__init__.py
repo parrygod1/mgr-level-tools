@@ -1158,6 +1158,10 @@ class MGR_OT_add_item(bpy.types.Operator):
     def execute(self, context):
         from . import items
         scene = context.scene
+        if not hasattr(scene, "mgr_item_preset"):
+            self.report({"ERROR"},
+                        "pickup properties missing; reload the addon")
+            return {"CANCELLED"}
         raw = (scene.mgr_item_alias if scene.mgr_item_preset == "CUSTOM"
                else scene.mgr_item_preset)
         try:
@@ -1210,6 +1214,11 @@ class MGR_PT_items(bpy.types.Panel):
                      if o.type == "EMPTY" and "mgr_item_alias" in o])
         layout.operator("mgr.import_items", icon="IMPORT")
         layout.label(text=f"{count} pickup markers")
+        if not hasattr(scene, "mgr_item_preset"):
+            layout.label(text="Pickup properties are not registered",
+                         icon="ERROR")
+            layout.label(text="Reload the addon or restart Blender")
+            return
         box = layout.box()
         box.prop(scene, "mgr_item_preset", text="Alias")
         if scene.mgr_item_preset == "CUSTOM":
@@ -1368,7 +1377,71 @@ def _load_catalog_after_load(*_args):
         _schedule_catalog_populate()
 
 
+def _ensure_item_props():
+    """Create the pickup Scene properties if they are missing.
+
+    Addon reloads can leave the panel class registered while the new Scene
+    properties were never added. This is idempotent and safe to call anytime.
+    """
+    try:
+        from . import items as _items
+        presets = _items.presets()
+        default = "598144365"
+        if not any(item[0] == default for item in presets):
+            default = presets[0][0] if presets else "CUSTOM"
+    except Exception as exc:
+        print(f"MGR item preset build failed: {exc}")
+        presets = [("598144365", "LifePack", "health recovery"),
+                   ("CUSTOM", "Custom alias...", "")]
+        default = "598144365"
+    scene = bpy.types.Scene
+    if not hasattr(scene, "mgr_item_preset"):
+        scene.mgr_item_preset = bpy.props.EnumProperty(
+            name="Pickup alias", items=presets, default=default,
+            update=_redraw)
+    if not hasattr(scene, "mgr_item_alias"):
+        scene.mgr_item_alias = bpy.props.StringProperty(
+            name="Custom alias", default=default,
+            description="Decimal or 0x eAlias value")
+    if not hasattr(scene, "mgr_item_room"):
+        scene.mgr_item_room = bpy.props.IntProperty(
+            name="Room", default=769, min=0, max=65535,
+            description="eRoom (r301 -> 769)")
+
+
+_ENSURE_TIMER = None
+
+
+def _ensure_props_job():
+    global _ENSURE_TIMER
+    _ENSURE_TIMER = None
+    try:
+        _ensure_item_props()
+    except Exception as exc:
+        print(f"MGR item property repair failed: {exc}")
+    return None
+
+
+def _schedule_ensure_props():
+    global _ENSURE_TIMER
+    if _ENSURE_TIMER is not None:
+        return
+    if hasattr(bpy.types.Scene, "mgr_item_preset"):
+        return
+    try:
+        _ENSURE_TIMER = bpy.app.timers.register(_ensure_props_job,
+                                                first_interval=0.1)
+    except Exception as exc:
+        print(f"MGR item property timer failed: {exc}")
+        _ENSURE_TIMER = None
+
+
+# Repair a partial addon reload (new panel code, old Scene properties).
+_schedule_ensure_props()
+
+
 def register():
+    _ensure_item_props()
     for c in CLASSES:
         bpy.utils.register_class(c)
     scene = bpy.types.Scene
@@ -1388,16 +1461,6 @@ def register():
         description="Yaw applied to the new prop (degrees)")
     scene.mgr_catalog_drop_floor = bpy.props.BoolProperty(
         name="Drop to floor", default=True)
-    from . import items as _items
-    scene.mgr_item_preset = bpy.props.EnumProperty(
-        name="Pickup alias", items=_items.presets(),
-        default="598144365", update=_redraw)
-    scene.mgr_item_alias = bpy.props.StringProperty(
-        name="Custom alias", default="598144365",
-        description="Decimal or 0x eAlias value")
-    scene.mgr_item_room = bpy.props.IntProperty(
-        name="Room", default=_items.DEFAULT_ROOM, min=0, max=65535,
-        description="eRoom (r301 -> 769)")
     if _select_prop_parent not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(_select_prop_parent)
     if _load_catalog_after_load not in bpy.app.handlers.load_post:
@@ -1406,7 +1469,13 @@ def register():
 
 
 def unregister():
-    global _PREVIEWS, _LOAD_TIMER, _POPULATE_ERROR
+    global _PREVIEWS, _LOAD_TIMER, _POPULATE_ERROR, _ENSURE_TIMER
+    if _ENSURE_TIMER is not None:
+        try:
+            bpy.app.timers.unregister(_ENSURE_TIMER)
+        except Exception:
+            pass
+        _ENSURE_TIMER = None
     if _LOAD_TIMER is not None:
         try:
             bpy.app.timers.unregister(_LOAD_TIMER)
