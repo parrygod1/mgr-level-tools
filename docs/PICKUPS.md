@@ -125,6 +125,9 @@ docs/PICKUPS.md                    this guide
 
 - The alias map covers base + DLC2/3. Other DLC cores would need adding to
   `build_item_aliases.py` if they define new aliases.
+- If you switch to another `.blend` and the panel reports
+  `StructRNA of type Mesh has been removed`, re-run **Import Pickups**; the
+  marker mesh cache is now validated and cleared on `load_post`.
 - New units clone the first existing unit's non-position fields
   (`eRepop`, `eFlag`, `eWork*`, ...), then zero the ones known to affect spawning.
 - Blender previews are markers, not the real item mesh.

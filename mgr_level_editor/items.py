@@ -223,6 +223,8 @@ def ensure_collection():
 
 
 def clear_items():
+    global _MESHES
+    _MESHES = {}
     coll = bpy.data.collections.get(COLLECTION)
     if coll is None:
         return 0
@@ -230,7 +232,17 @@ def clear_items():
     for ob in list(coll.objects):
         bpy.data.objects.remove(ob, do_unlink=True)
         count += 1
+    # Drop orphaned marker meshes from a previous import.
+    for me in list(bpy.data.meshes):
+        if me.name.startswith("MGR_Item_") and me.users == 0:
+            bpy.data.meshes.remove(me)
     return count
+
+
+def clear_cache():
+    """Forget cached meshes; call after opening another .blend."""
+    global _MESHES
+    _MESHES = {}
 
 
 def _material(known):
@@ -263,8 +275,15 @@ def _material(known):
 
 def _item_mesh(known):
     key = bool(known)
-    if key in _MESHES:
-        return _MESHES[key]
+    cached = _MESHES.get(key)
+    if cached is not None:
+        try:
+            # A cached Mesh becomes invalid when another .blend is loaded.
+            if bpy.data.meshes.get(cached.name) is cached:
+                return cached
+        except (ReferenceError, RuntimeError, AttributeError):
+            pass
+        _MESHES.pop(key, None)
     # Small octahedron; cheap and visible in any viewport shading mode.
     r = 0.35
     verts = [(r, 0, 0), (-r, 0, 0), (0, r, 0), (0, -r, 0),

@@ -1372,6 +1372,11 @@ def _schedule_catalog_populate(scene=None):
 
 def _load_catalog_after_load(*_args):
     try:
+        from . import items as _items
+        _items.clear_cache()
+    except Exception:
+        pass
+    try:
         _populate_catalog_job()
     except Exception:
         _schedule_catalog_populate()
