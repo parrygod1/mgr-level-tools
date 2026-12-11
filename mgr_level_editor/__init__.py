@@ -1,7 +1,7 @@
 bl_info = {
     "name": "MGR Level Editor",
     "author": "custom tooling",
-    "version": (0, 2, 4),
+    "version": (0, 2, 8),
     "blender": (5, 3, 0),
     "description": "Metal Gear Rising level authoring helpers (scene, prop catalog, collision, export)",
     "category": "Import-Export",
@@ -214,29 +214,59 @@ class MGR_OT_duplicate_prop(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def prop_marker(ob):
+    """Walk up from a prop mesh (or the handle itself) to its marker empty."""
+    while ob is not None:
+        if ob.type == "EMPTY" and "mgr_prop" in ob:
+            return ob
+        ob = ob.parent
+    return None
+
+
 class MGR_OT_delete_prop(bpy.types.Operator):
     bl_idname = "mgr.delete_prop"
     bl_label = "Delete Selected Props"
+    bl_description = ("Delete every selected prop instance (handle empty or "
+                      "any of its meshes)")
+    bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         from . import project
+        if context.object is not None and context.object.mode != "OBJECT":
+            try:
+                bpy.ops.object.mode_set(mode="OBJECT")
+            except RuntimeError:
+                pass
+        markers = {}
+        candidates = list(context.selected_objects)
+        if context.active_object is not None:
+            candidates.append(context.active_object)
+        for ob in candidates:
+            marker = prop_marker(ob)
+            if marker is not None:
+                markers[marker.name] = marker
+        if not markers:
+            self.report({"ERROR"},
+                        "select a prop handle (axis empty) or one of its meshes")
+            return {"CANCELLED"}
         manifest = project.load(PROJECT)
-        removed = 0
-        for ob in list(context.selected_objects):
-            if ob.type != "EMPTY" or "mgr_prop" not in ob:
+        removed = []
+        for name in list(markers):
+            ob = bpy.data.objects.get(name)
+            if ob is None:
                 continue
             ident = ob.get("mgr_id")
             if ident:
                 project.forget(manifest, str(ident))
-            for child in list(ob.children):
+            for child in list(ob.children_recursive):
                 cid = child.get("mgr_id")
                 if cid:
                     project.forget(manifest, str(cid))
                 bpy.data.objects.remove(child, do_unlink=True)
             bpy.data.objects.remove(ob, do_unlink=True)
-            removed += 1
+            removed.append(name)
         project.save(PROJECT, manifest)
-        self.report({"INFO"}, f"deleted {removed} props")
+        self.report({"INFO"}, f"deleted {len(removed)} props")
         return {"FINISHED"}
 
 
@@ -626,31 +656,6 @@ class MGR_OT_stamp_material(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class MGR_OT_export_new_mesh(bpy.types.Operator):
-    bl_idname = "mgr.export_new_mesh"
-    bl_label = "Export Selected Mesh As New Model"
-
-    name: bpy.props.StringProperty(name="Model name", default="r301_obj_newmesh")
-    template: bpy.props.StringProperty(
-        subtype="FILE_PATH", default=str(WORK / "editor/road4.wmb"))
-    out_dir: bpy.props.StringProperty(
-        subtype="DIR_PATH", default=str(WORK / "editor/newmesh"))
-
-    def execute(self, context):
-        ob = context.active_object
-        if ob is None or ob.type != "MESH":
-            self.report({"ERROR"}, "select a mesh object")
-            return {"CANCELLED"}
-        if not self.name.startswith("r301_"):
-            self.report({"ERROR"}, "model name must start with r301_")
-            return {"CANCELLED"}
-        from .newmesh import export_object
-        info = export_object(ob, self.name, self.template, self.out_dir,
-                             project_path=str(PROJECT))
-        self.report({"INFO"}, f'wrote {info["wmb"]} ({info["triangles"]} tris)')
-        return {"FINISHED"}
-
-
 class MGR_OT_check_project(bpy.types.Operator):
     bl_idname = "mgr.check_project"
     bl_label = "Check Project"
@@ -681,21 +686,70 @@ class MGR_OT_check_project(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class MGR_AddonPreferences(bpy.types.AddonPreferences):
+    bl_idname = __package__
+
+    havok_exe: bpy.props.StringProperty(
+        name="HavokAssetCc.exe",
+        subtype="FILE_PATH",
+        default=str(WORK / "havok/HavokAssetCc.exe"),
+        description="Havok XML->tagfile compiler used when building collision")
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "havok_exe")
+        path = Path(self.havok_exe)
+        if path.exists():
+            layout.label(text=f"found: {path.name}", icon="CHECKMARK")
+        else:
+            layout.label(text="not found; collision builds will stop",
+                         icon="ERROR")
+
+
+def havok_exe():
+    prefs = getattr(bpy.context.preferences.addons.get(__package__),
+                    "preferences", None)
+    raw = getattr(prefs, "havok_exe", "") if prefs is not None else ""
+    return Path(raw) if raw else WORK / "havok/HavokAssetCc.exe"
+
+
 class MGR_OT_build_install(bpy.types.Operator):
     bl_idname = "mgr.build_install"
     bl_label = "Build & Install"
-    bl_description = "Export the scene, stage the room and phase, and launch the game"
+    bl_description = ("Export the scene, rebuild collision, stage the room and "
+                      "phase, and launch the game")
 
     def execute(self, context):
         import subprocess
         # Save first so a failed export never loses newly placed props.
         if bpy.data.filepath:
             bpy.ops.wm.save_as_mainfile(filepath=bpy.data.filepath)
+        has_collision = (bpy.data.collections.get("Collision") is not None
+                         or bpy.data.collections.get("CustomBoxes") is not None)
+        exe = havok_exe()
+        if has_collision and not exe.exists():
+            self.report({"ERROR"},
+                        f"HavokAssetCc.exe not found: {exe}; set it in the "
+                        "MGR Level Editor addon preferences")
+            return {"CANCELLED"}
+        from . import newmesh_batch
+        try:
+            batch = newmesh_batch.export_tagged(
+                WORK / "editor/newmesh", WORK / "editor/road4.wmb", PROJECT)
+        except Exception as exc:
+            self.report({"ERROR"}, f"new mesh export: {exc}")
+            return {"CANCELLED"}
+        if batch and (batch["count"] or batch["removed"]):
+            self.report({"INFO"},
+                        f'new meshes: {batch["count"]} exported, '
+                        f'{len(batch["removed"])} removed')
         ops = ["export_ly2", "export_phase"]
         if bpy.data.collections.get("WMB") is not None:
             ops.insert(0, "export_wmb")
         if bpy.data.collections.get("MGR_Items") is not None:
             ops.append("export_items")
+        if has_collision:
+            ops.append("export_collision")
         for op in ops:
             try:
                 getattr(bpy.ops.mgr, op)()
@@ -703,8 +757,10 @@ class MGR_OT_build_install(bpy.types.Operator):
                 self.report({"ERROR"}, f"{op}: {exc}")
                 return {"CANCELLED"}
         try:
-            proc = subprocess.run([PY, str(TOOLS / "build_scene.py")],
-                                  capture_output=True, text=True, cwd=str(ROOT))
+            cmd = [PY, str(TOOLS / "build_scene.py"),
+                   "--havok-exe", str(exe)]
+            proc = subprocess.run(cmd, capture_output=True, text=True,
+                                  cwd=str(ROOT))
         except Exception as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
@@ -1205,6 +1261,34 @@ class MGR_OT_export_items(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _item_marker(ob):
+    """Walk up from a pickup gizmo (or the marker itself) to its marker."""
+    while ob is not None:
+        if ob.type == "EMPTY" and "mgr_item_alias" in ob:
+            return ob
+        ob = ob.parent
+    return None
+
+
+def _delete_item_markers(objects):
+    """Delete markers for the given objects; returns removed marker names."""
+    markers = {}
+    for ob in objects:
+        marker = _item_marker(ob)
+        if marker is not None:
+            markers[marker.name] = marker
+    names = []
+    for name in list(markers):
+        ob = bpy.data.objects.get(name)
+        if ob is None:
+            continue
+        for child in list(ob.children):
+            bpy.data.objects.remove(child, do_unlink=True)
+        bpy.data.objects.remove(ob, do_unlink=True)
+        names.append(name)
+    return names
+
+
 class MGR_OT_delete_item(bpy.types.Operator):
     bl_idname = "mgr.delete_item"
     bl_label = "Delete Selected Pickups"
@@ -1213,12 +1297,11 @@ class MGR_OT_delete_item(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        from . import items
         targets = list(context.selected_objects)
         active = context.active_object
         if active is not None:
             targets.append(active)
-        removed = items.remove_markers(targets)
+        removed = _delete_item_markers(targets)
         if not removed:
             self.report({"ERROR"}, "select one or more pickup markers first")
             return {"CANCELLED"}
@@ -1238,6 +1321,15 @@ class MGR_PT_items(bpy.types.Panel):
     bl_category = "MGR"
 
     def draw(self, context):
+        try:
+            self._draw_body(context)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            self.layout.label(text="Pickups panel error (see console)",
+                              icon="ERROR")
+
+    def _draw_body(self, context):
         layout = self.layout
         scene = context.scene
         try:
@@ -1264,24 +1356,33 @@ class MGR_PT_items(bpy.types.Panel):
         box.label(text="769 = r301, 770 = r302", icon="INFO")
         raw_alias = (scene.mgr_item_alias if scene.mgr_item_preset == "CUSTOM"
                      else scene.mgr_item_preset)
-        try:
-            risky = items.alias_risky(int(str(raw_alias), 0))
-            tag = items.alias_tag(int(str(raw_alias), 0))
-        except (TypeError, ValueError):
-            risky = False
-            tag = ""
+        risky = False
+        tag = ""
+        alias_risky = getattr(items, "alias_risky", None)
+        alias_tag = getattr(items, "alias_tag", None)
+        if alias_risky and alias_tag:
+            try:
+                value = int(str(raw_alias), 0)
+                risky = alias_risky(value)
+                tag = alias_tag(value)
+            except (TypeError, ValueError):
+                pass
         if risky:
             box.prop(scene, "mgr_item_allow_unused", text="Allow risky item")
             box.label(text=f"{tag}: not safe in this phase", icon="ERROR")
         box.operator("mgr.add_item", icon="ADD")
-        layout.operator("mgr.export_items", icon="EXPORT")
         layout.operator("mgr.delete_item", icon="TRASH")
-        selected = {m.name for m in (items.marker_for(o)
-                                     for o in context.selected_objects)
-                    if m is not None}
-        if selected:
-            layout.label(text=f"{len(selected)} pickup marker(s) selected",
-                         icon="INFO")
+        marker_for = getattr(items, "marker_for", None)
+        if marker_for is None:
+            layout.label(text="addon code is stale: reload or restart Blender",
+                         icon="ERROR")
+        else:
+            selected = {m.name for m in (marker_for(o)
+                                         for o in context.selected_objects)
+                        if m is not None}
+            if selected:
+                layout.label(text=f"{len(selected)} pickup marker(s) selected",
+                             icon="INFO")
         layout.label(text="Pickups are InstaUnits, not LY2 props", icon="INFO")
         if scene.mgr_item_preset != "CUSTOM":
             label = items.alias_label(scene.mgr_item_preset)
@@ -1298,6 +1399,15 @@ class MGR_PT_panel(bpy.types.Panel):
         layout = self.layout
         layout.operator("mgr.build_install")
         layout.operator("mgr.check_project")
+        exe = havok_exe()
+        row = layout.row()
+        row.label(text="Havok:", icon="CHECKMARK" if exe.exists() else "ERROR")
+        row.label(text=exe.name if exe.exists() else "not found")
+        layout.label(text="set the path in Addon Preferences", icon="INFO")
+        geometry = bpy.data.collections.get("MGR_CustomGeometry")
+        if geometry is not None:
+            count = len([o for o in geometry.all_objects if o.type == "MESH"])
+            layout.label(text=f"{count} custom mesh(es)", icon="MESH_DATA")
         layout.separator()
         layout.operator("mgr.import_room")
         layout.operator("mgr.import_props")
@@ -1305,12 +1415,7 @@ class MGR_PT_panel(bpy.types.Panel):
         layout.operator("mgr.import_areas")
         layout.operator("mgr.restyle_markers")
         layout.operator("mgr.import_collision")
-        layout.operator("mgr.export_collision")
-        layout.operator("mgr.export_wmb")
-        layout.operator("mgr.export_new_mesh")
         layout.operator("mgr.stamp_material")
-        layout.operator("mgr.export_ly2")
-        layout.operator("mgr.export_phase")
         layout.operator("mgr.group_props")
         layout.operator("mgr.fix_prop_transforms")
         layout.operator("mgr.toggle_prop_variants")
@@ -1321,11 +1426,11 @@ class MGR_PT_panel(bpy.types.Panel):
         layout.label(text=f"root: {ROOT.name}")
 
 
-CLASSES = (MGR_PropCatalogItem, MGR_UL_prop_catalog,
+CLASSES = (MGR_AddonPreferences, MGR_PropCatalogItem, MGR_UL_prop_catalog,
            MGR_OT_catalog_reload, MGR_OT_catalog_debug,
            MGR_OT_catalog_add, MGR_OT_catalog_rename,
            MGR_OT_stamp_material, MGR_OT_check_project,
-           MGR_OT_export_new_mesh, MGR_OT_build_install,
+           MGR_OT_build_install,
            MGR_OT_import_room, MGR_OT_import_props, MGR_OT_import_phase,
            MGR_OT_import_areas, MGR_OT_restyle_markers,
            MGR_OT_import_collision, MGR_OT_export_collision, MGR_OT_export_wmb,
@@ -1505,7 +1610,26 @@ def _schedule_ensure_props():
 _schedule_ensure_props()
 
 
+def _drop_stale_submodules():
+    """Forget cached submodules so an addon reload picks up edited files.
+
+    Blender re-executes this package's __init__ on enable but keeps already
+    imported submodules in sys.modules (and as package attributes). Without
+    this, a re-enabled addon runs new UI code against old helper modules.
+    """
+    package = __package__
+    module = sys.modules.get(package)
+    for name in [n for n in list(sys.modules)
+                 if n.startswith(package + ".")]:
+        sys.modules.pop(name, None)
+        if module is not None:
+            attr = name[len(package) + 1:].split(".")[0]
+            if attr in module.__dict__:
+                delattr(module, attr)
+
+
 def register():
+    _drop_stale_submodules()
     _ensure_item_props()
     for c in CLASSES:
         bpy.utils.register_class(c)

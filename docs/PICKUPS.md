@@ -120,12 +120,13 @@ python -X utf8 reversing/addon/tools/build_item_aliases.py
    Z rotation (written as `eRot`).
 3. Choose an item by name (`LifePack`, `RPG`, `Stinger`, ...) or enter a custom
    decimal/`0x` alias, set the room, then **Add Pickup At Cursor**.
-4. **Export Pickups** writes
-   `work/editor/phase_edited/pe01_ItemInsta.bxm`.
-5. **Build & Install** now exports pickups automatically when `MGR_Items`
-   exists, and the phase merge replaces the ItemInsta entry.
-6. **Delete Selected Pickups** removes every selected marker and its gizmo;
+4. **Build & Install** exports pickups automatically when `MGR_Items` exists,
+   then the phase merge replaces the ItemInsta entry.
+5. **Delete Selected Pickups** removes every selected marker and its gizmo;
    select one marker or Shift+click several, then click the button.
+
+There is no separate export button; the phase file
+`work/editor/phase_edited/pe01_ItemInsta.bxm` is written during the build.
 
 Deleting a marker removes its unit on export, but only after **Import Pickups**
 has created markers for the existing units. If no imported markers exist, the

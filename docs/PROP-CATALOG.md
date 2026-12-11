@@ -56,12 +56,15 @@ The catalog currently has:
    `reversing/level-structure/work/editor/project.json`.
 5. Move/scale the empty as usual. Children are not selectable; the axis helper
    is the handle (same rule as the imported room props).
-6. Use **Build & Install** to export the LY2 and stage the loose room. Build
+6. **Delete Selected Props** removes every selected instance. The handle is the
+   normal target; selecting a mesh in the Outliner also works (it resolves the
+   owning handle), and multi-select is supported.
+7. Use **Build & Install** to export the LY2 and stage the loose room. Build
    saves the `.blend` first, skips WMB vertex export when there is no `WMB`
    collection, appends the new groups through `ly2_write.build_ly2`, and
    installs a CPK candidate. The previous CPK is kept in
    `reversing/level-structure/patch/rolling-backup/`.
-7. The first new groups were installed as `bm0034` and `ba5041`; confirm they
+8. The first new groups were installed as `bm0034` and `ba5041`; confirm they
    appear at their cursor positions in game.
 
 The add operator itself never launches the game; Build & Install is the step

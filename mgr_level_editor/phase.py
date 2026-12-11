@@ -84,11 +84,25 @@ def write_spawns(data, edits):
     return serialize(tree, template=parsed)
 
 
+def _trigger_leaves(tree):
+    """(index, node) for leaf TriggerPos nodes that carry eX/eY/eZ fields.
+
+    The file nests one container TriggerPos around the leaves; the container
+    is skipped but leaf indices keep their position in the full enumeration
+    so markers imported from older scenes keep matching their records.
+    """
+    out = []
+    for i, (node, _path) in enumerate(find(tree, lambda n: n.name == "TriggerPos")):
+        if _child(node, "eX") is not None:
+            out.append((i, node))
+    return out
+
+
 def read_triggers(data):
     parsed = parse(data)
     tree = build_tree(parsed)
     out = []
-    for i, (node, _path) in enumerate(find(tree, lambda n: n.name == "TriggerPos")):
+    for i, node in _trigger_leaves(tree):
         vals = {}
         for key in ("eId", "eX", "eY", "eZ"):
             c = _child(node, key)
@@ -104,7 +118,7 @@ def read_triggers(data):
 def write_triggers(data, edits):
     parsed = parse(data)
     tree = build_tree(parsed)
-    for i, (node, _path) in enumerate(find(tree, lambda n: n.name == "TriggerPos")):
+    for i, node in _trigger_leaves(tree):
         if i not in edits:
             continue
         pos = edits[i]
