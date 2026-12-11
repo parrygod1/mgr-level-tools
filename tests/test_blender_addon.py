@@ -10,6 +10,7 @@ Exits nonzero (traceback) on the first failed assertion.
 import hashlib
 import inspect
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -212,6 +213,36 @@ def main():
         check(trigger.display_type == "TEXTURED" and trigger.show_in_front,
               (trigger.display_type, trigger.show_in_front))
         check(all(len(ob.data.polygons) > 0 for ob in coll.objects), "empty area mesh")
+
+        # --- phase markers: arrow rotation from stored yaw ------------------
+        before_colls = set(bpy.data.collections)
+        made = addon._import_phase_markers(
+            EDITOR / "phase/pe01_EnemySet.bxm",
+            EDITOR / "phase/pe01_sub.bxm",
+            EDITOR / "phase/pe01_pos.bxm")
+        check(made > 0, made)
+        new_coll = next(c for c in bpy.data.collections
+                        if c not in before_colls)
+        try:
+            by_id = {str(o.get("mgr_id")): o for o in new_coll.objects}
+            start = by_id["PE01_START"]          # fixture yaw 180 degrees
+            check(abs((start.rotation_euler.z + math.pi) % (2 * math.pi)
+                      - math.pi) < 1e-3,
+                  ("PE01_START rot", tuple(start.rotation_euler)))
+            check(abs(start["mgr_yaw"] - math.pi) < 1e-6, start["mgr_yaw"])
+            end = by_id["PE01_END"]              # fixture yaw -135 degrees
+            check(abs(end.rotation_euler.z - math.pi / 4) < 1e-4,
+                  ("PE01_END rot", tuple(end.rotation_euler)))
+            enemy0 = next(o for o in new_coll.objects
+                          if o.get("mgr_kind") == "enemy"
+                          and o.get("mgr_index") == 0)
+            check(abs((enemy0.rotation_euler.z + math.pi) % (2 * math.pi)
+                      - math.pi) < 1e-3,
+                  ("enemy0 rot", tuple(enemy0.rotation_euler)))
+        finally:
+            for ob in list(new_coll.objects):
+                bpy.data.objects.remove(ob, do_unlink=True)
+            bpy.data.collections.remove(new_coll)
 
         # --- collision styling ---------------------------------------------
         kind_for = collision.kind_for_object

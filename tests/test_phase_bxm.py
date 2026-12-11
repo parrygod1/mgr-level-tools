@@ -49,10 +49,25 @@ def main():
         assert edited != data, f"{name}: edit must change bytes"
         back = read(edited)
         by_index = {r["index"]: r for r in back}
-        assert approx(by_index[first["index"]]["pos"], moved), (name, by_index[first["index"]])
+        assert approx(by_index[first["index"]]["pos"][:3], moved), (name, by_index[first["index"]])
         assert all(approx(r["pos"], by_index[r["index"]]["pos"])
                    for r in rows if r["index"] != first["index"]), name
         print(f"{name}: {len(rows)} rows, identity + moved edit ok")
+
+    # spawn yaw: parsed from PlayerPos[3] and preserved by a move-only edit
+    spawns = phase.read_spawns((base / "pe01_sub.bxm").read_bytes())
+    assert spawns[0]["yaw"] == 180.0 and spawns[-1]["yaw"] == -135.0, spawns[:2]
+    sub = (base / "pe01_sub.bxm").read_bytes()
+    moved_spawn = phase.write_spawns(sub, {0: (1.0, 2.0, 3.0)})
+    first_spawn = phase.read_spawns(moved_spawn)[0]
+    assert first_spawn["pos"][:3] == [1.0, 2.0, 3.0], first_spawn
+    assert first_spawn["yaw"] == 180.0, first_spawn
+
+    # enemy Rotation (radians) and trigger eW yaw are parsed
+    enemies0 = phase.read_enemies((base / "pe01_EnemySet.bxm").read_bytes())
+    assert abs(enemies0[0]["rot"] - 3.14159) < 1e-4, enemies0[0]
+    triggers0 = phase.read_triggers((base / "pe01_pos.bxm").read_bytes())
+    assert all(t["yaw"] == 0.0 for t in triggers0), triggers0[:2]
 
     # unknown edit indices are ignored (no crash, no change)
     data = (base / "pe01_EnemySet.bxm").read_bytes()

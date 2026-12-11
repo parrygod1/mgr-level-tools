@@ -1,7 +1,7 @@
 bl_info = {
     "name": "MGR Level Editor",
     "author": "custom tooling",
-    "version": (0, 3, 4),
+    "version": (0, 3, 5),
     "blender": (5, 3, 0),
     "description": "Metal Gear Rising level authoring helpers (scene, prop catalog, collision, export)",
     "category": "Import-Export",
@@ -419,16 +419,21 @@ def _import_phase_markers(enemy_path, sub_path, trig_path):
         cubes[kind] = me
         return me
 
-    def add(name, kind, idx, pos, ident, style_kind=None, props=None):
+    def add(name, kind, idx, pos, ident, style_kind=None, props=None, yaw=0.0):
         style_kind = style_kind or kind
         ob = bpy.data.objects.new(name, cube_mesh(style_kind))
         ob.scale = (MARKER_STYLES[style_kind]["size"],) * 3
         ob.location = (pos[0], -pos[2], pos[1])
+        # The marker arrow points along local +Y (Blender), which is game -Z
+        # at zero rotation. Game actors face +Z at yaw 0 with forward
+        # (sin(yaw), 0, cos(yaw)), so the Blender Z rotation is yaw + pi.
+        ob.rotation_euler = (0.0, 0.0, float(yaw) + math.pi)
         coll.objects.link(ob)
         ob["mgr_kind"] = kind
         ob["mgr_marker_style"] = style_kind
         ob["mgr_index"] = idx
         ob["mgr_id"] = str(ident)
+        ob["mgr_yaw"] = float(yaw)
         for key, value in (props or {}).items():
             ob[key] = value
         _apply_marker_style(ob, style_kind)
@@ -437,16 +442,18 @@ def _import_phase_markers(enemy_path, sub_path, trig_path):
     for e in read_enemies(open(enemy_path, "rb").read()):
         wave = e.get("group_index") == 1
         add(f'Enemy_{e["index"]}_{e["id"]}', "enemy", e["index"], e["pos"], e["id"],
-            style_kind="enemy_wave" if wave else "enemy",
+            style_kind="enemy_wave" if wave else "enemy", yaw=e.get("rot", 0.0),
             props={"mgr_enemy_group": e.get("group", ""),
                    "mgr_enemy_group_index": e.get("group_index", -1),
                    "mgr_enemy_corps": e.get("corps", -1)})
         n += 1
     for s in read_spawns(open(sub_path, "rb").read()):
-        add(f'Spawn_{s["index"]}_{s["name"]}', "spawn", s["index"], s["pos"], s["name"])
+        add(f'Spawn_{s["index"]}_{s["name"]}', "spawn", s["index"], s["pos"], s["name"],
+            yaw=math.radians(s.get("yaw", 0.0)))
         n += 1
     for t in read_triggers(open(trig_path, "rb").read()):
-        add(f'Trigger_{t["index"]}_{t["id"]}', "trigger", t["index"], t["pos"], t["id"])
+        add(f'Trigger_{t["index"]}_{t["id"]}', "trigger", t["index"], t["pos"], t["id"],
+            yaw=t.get("yaw", 0.0))
         n += 1
     return n
 
@@ -1295,9 +1302,6 @@ class MGR_PT_prop_catalog(bpy.types.Panel):
         box.operator("mgr.catalog_rename", icon="FONT_DATA")
         if not entry.get("addable"):
             box.label(text="No static mesh; cannot be placed", icon="ERROR")
-        else:
-            box.label(text="Adds an LY2 instance; use Build & Install to "
-                            "stage it.", icon="INFO")
 
 
 class MGR_OT_add_item(bpy.types.Operator):

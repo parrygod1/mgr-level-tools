@@ -43,8 +43,12 @@ def read_enemies(data):
             group_index = int(group.rsplit("_", 1)[-1])
         except ValueError:
             group_index = -1
+        try:
+            rot = float(a.get("Rotation") or 0.0)
+        except ValueError:
+            rot = 0.0
         out.append({"index": i, "id": a.get("Id", ""), "type": a.get("SetType", ""),
-                    "pos": pos, "corps": corps, "group": group,
+                    "pos": pos, "rot": rot, "corps": corps, "group": group,
                     "group_index": group_index})
     return out
 
@@ -70,7 +74,10 @@ def read_spawns(data):
             pos = [float(v) for v in pp.value.split()]
         except ValueError:
             pos = [0.0, 0.0, 0.0]
-        out.append({"index": i, "name": _attrs(node).get("name", ""), "pos": pos})
+        # PlayerPos is "x y z [yaw_degrees]"; a missing yaw means 0.
+        yaw = float(pos[3]) if len(pos) > 3 else 0.0
+        out.append({"index": i, "name": _attrs(node).get("name", ""),
+                    "pos": pos, "yaw": yaw})
     return out
 
 
@@ -80,7 +87,16 @@ def write_spawns(data, edits):
     for i, (node, _path) in enumerate(find(tree, lambda n: n.name == "SubPhase")):
         pp = _child(node, "PlayerPos")
         if pp is not None and i in edits:
-            pp.value = " ".join(f"{v:.6f}" for v in edits[i])
+            values = [float(v) for v in edits[i]]
+            if len(values) == 3:
+                # Keep the stored yaw (4th float) when only moving the spawn.
+                try:
+                    existing = [float(v) for v in pp.value.split()]
+                except ValueError:
+                    existing = []
+                if len(existing) > 3:
+                    values += existing[3:]
+            pp.value = " ".join(f"{v:.6f}" for v in values)
     return serialize(tree, template=parsed)
 
 
@@ -104,14 +120,18 @@ def read_triggers(data):
     out = []
     for i, node in _trigger_leaves(tree):
         vals = {}
-        for key in ("eId", "eX", "eY", "eZ"):
+        for key in ("eId", "eX", "eY", "eZ", "eW"):
             c = _child(node, key)
             vals[key] = c.value if c is not None else "0"
         try:
             pos = [float(vals["eX"]), float(vals["eY"]), float(vals["eZ"])]
         except ValueError:
             pos = [0.0, 0.0, 0.0]
-        out.append({"index": i, "id": vals["eId"], "pos": pos})
+        try:
+            yaw = float(vals["eW"] or 0.0)
+        except ValueError:
+            yaw = 0.0
+        out.append({"index": i, "id": vals["eId"], "pos": pos, "yaw": yaw})
     return out
 
 

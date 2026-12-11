@@ -4,7 +4,7 @@ Top-level home for Blender addon development and the searchable prop catalog.
 This module is consumed by level authoring in `../level-structure/`, but it is
 independent of any single level.
 
-Status: 2026-12-11. Addon v0.3.4. Prop catalog (1322 models) and the
+Status: 2026-12-11. Addon v0.3.5. Prop catalog (1322 models) and the
 add-as-LY2-instance flow are verified in game (`bm0034`, `ba5041`). ItemInsta
 pickups (health/ammo/weapons) now import, add, and export through the phase.
 Build & Install also rebuilds Havok collision from the Blender scene. One
