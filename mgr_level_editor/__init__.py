@@ -491,7 +491,8 @@ class MGR_OT_import_phase(bpy.types.Operator):
 class MGR_OT_import_areas(bpy.types.Operator):
     bl_idname = "mgr.import_areas"
     bl_label = "Import Area Volumes"
-    bl_description = "Preview psca trigger volumes as cages; the custom trigger area is highlighted"
+    bl_description = ("Preview psca trigger volumes as solid meshes; the custom "
+                      "trigger area is highlighted")
 
     psca_path: bpy.props.StringProperty(
         subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_psca.bxm"))
@@ -1206,18 +1207,27 @@ class MGR_OT_export_items(bpy.types.Operator):
 
 class MGR_OT_delete_item(bpy.types.Operator):
     bl_idname = "mgr.delete_item"
-    bl_label = "Delete Selected Pickup"
-    bl_description = "Remove the active pickup marker and its preview gizmo"
+    bl_label = "Delete Selected Pickups"
+    bl_description = ("Remove every selected pickup marker and its preview "
+                      "gizmo (multi-select supported)")
+    bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         from . import items
-        ob = context.active_object
-        empty = ob if ob and ob.type == "EMPTY" else (ob.parent if ob else None)
-        if empty is None or "mgr_item_alias" not in empty:
-            self.report({"ERROR"}, "select a pickup marker first")
+        targets = list(context.selected_objects)
+        active = context.active_object
+        if active is not None:
+            targets.append(active)
+        removed = items.remove_markers(targets)
+        if not removed:
+            self.report({"ERROR"}, "select one or more pickup markers first")
             return {"CANCELLED"}
-        name = items.remove_marker(empty)
-        self.report({"INFO"}, f"removed {name}")
+        if len(removed) == 1:
+            self.report({"INFO"}, f"removed {removed[0]}")
+        else:
+            self.report({"INFO"},
+                        f"removed {len(removed)} pickups: "
+                        f"{', '.join(removed)}")
         return {"FINISHED"}
 
 
@@ -1266,6 +1276,12 @@ class MGR_PT_items(bpy.types.Panel):
         box.operator("mgr.add_item", icon="ADD")
         layout.operator("mgr.export_items", icon="EXPORT")
         layout.operator("mgr.delete_item", icon="TRASH")
+        selected = {m.name for m in (items.marker_for(o)
+                                     for o in context.selected_objects)
+                    if m is not None}
+        if selected:
+            layout.label(text=f"{len(selected)} pickup marker(s) selected",
+                         icon="INFO")
         layout.label(text="Pickups are InstaUnits, not LY2 props", icon="INFO")
         if scene.mgr_item_preset != "CUSTOM":
             label = items.alias_label(scene.mgr_item_preset)

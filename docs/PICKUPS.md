@@ -90,7 +90,7 @@ DLC3_BladeKnife, DLC2_HDD, DLC3_HDD, EnelgyExtension
 does not exist in the loaded base archives.
 
 `[UNUSED]` / `[DLC-only]` items are blocked by default. To remove one that is
-already in the scene, select its marker and use **Delete Selected Pickup**.
+already in the scene, select its marker and use **Delete Selected Pickups**.
 
 Rebuild the usage table from the **untouched original game tree**:
 
@@ -124,7 +124,8 @@ python -X utf8 reversing/addon/tools/build_item_aliases.py
    `work/editor/phase_edited/pe01_ItemInsta.bxm`.
 5. **Build & Install** now exports pickups automatically when `MGR_Items`
    exists, and the phase merge replaces the ItemInsta entry.
-6. **Delete Selected Pickup** removes the active marker and its gizmo.
+6. **Delete Selected Pickups** removes every selected marker and its gizmo;
+   select one marker or Shift+click several, then click the button.
 
 Deleting a marker removes its unit on export, but only after **Import Pickups**
 has created markers for the existing units. If no imported markers exist, the

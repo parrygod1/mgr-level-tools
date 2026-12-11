@@ -10,12 +10,10 @@ AREA_STYLES = {
     "area": {
         "color": (0.12, 0.55, 1.0, 1.0),
         "emission": 0.10,
-        "thickness": 0.12,
     },
     "trigger": {
         "color": (1.0, 0.10, 0.75, 1.0),
         "emission": 0.45,
-        "thickness": 0.30,
     },
 }
 
@@ -116,7 +114,7 @@ def _material(kind):
 
 def build_area_preview(data, collection_name="MGR_Areas",
                        trigger_ids=DEFAULT_TRIGGER_AREAS):
-    """Create/rebuild the area-cage preview collection in the current scene."""
+    """Create/rebuild the solid area-volume preview collection."""
     areas = read_areas(data)
     trigger_ids = {int(x) for x in trigger_ids}
     coll = bpy.data.collections.get(collection_name)
@@ -152,7 +150,7 @@ def build_area_preview(data, collection_name="MGR_Areas",
         name = f"{base}_{area['id']}" if is_trigger else f"{base}_{area['id']}_{area['work_no']}"
         ob = bpy.data.objects.new(name, me)
         coll.objects.link(ob)
-        ob.display_type = "SOLID"
+        ob.display_type = "TEXTURED"
         ob.show_in_front = is_trigger
         ob.show_name = is_trigger
         ob.color = style["color"]
@@ -163,10 +161,6 @@ def build_area_preview(data, collection_name="MGR_Areas",
         if is_trigger:
             ob["mgr_area_trigger"] = True
             ob["mgr_area_enemy_corps"] = 0
-        mod = ob.modifiers.new("AreaCage", "WIREFRAME")
-        mod.thickness = style["thickness"]
-        mod.use_replace = True
-        mod.use_even_offset = True
         counts["areas"] += 1
         counts["triggers"] += int(is_trigger)
 

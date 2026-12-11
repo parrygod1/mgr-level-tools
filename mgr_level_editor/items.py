@@ -319,6 +319,32 @@ def remove_marker(empty):
     return name
 
 
+def marker_for(ob):
+    """Resolve an object (gizmo child or marker) to its pickup marker."""
+    while ob is not None:
+        if ob.type == "EMPTY" and "mgr_item_alias" in ob:
+            return ob
+        ob = ob.parent
+    return None
+
+
+def remove_markers(objects):
+    """Remove every pickup marker referenced by objects; returns marker names."""
+    names = []
+    seen = set()
+    for ob in objects:
+        marker = marker_for(ob)
+        if marker is None or marker.name in seen:
+            continue
+        seen.add(marker.name)
+        names.append(marker.name)
+    for name in names:
+        ob = bpy.data.objects.get(name)
+        if ob is not None:
+            remove_marker(ob)
+    return names
+
+
 def _material(known):
     name = "MGR_Item_Known" if known else "MGR_Item_Unknown"
     mat = bpy.data.materials.get(name)
