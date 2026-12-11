@@ -4,10 +4,30 @@ Top-level home for Blender addon development and the searchable prop catalog.
 This module is consumed by level authoring in `../level-structure/`, but it is
 independent of any single level.
 
-Status: 2026-12-11. Addon v0.2.5. Prop catalog (1322 models) and the
+Status: 2026-12-11. Addon v0.3.1. Prop catalog (1322 models) and the
 add-as-LY2-instance flow are verified in game (`bm0034`, `ba5041`). ItemInsta
 pickups (health/ammo/weapons) now import, add, and export through the phase.
-Build & Install also rebuilds Havok collision from the Blender scene.
+Build & Install also rebuilds Havok collision from the Blender scene. One
+**Import Level** button imports the whole level from the **installed build**
+(loose `st3/r301.dat` + `data001.cpk` `phe/pe01.dat`); already-imported stages
+are skipped.
+
+## Import sources
+
+`mgr.import_all` reads what the game loads, not the `work/` snapshots:
+
+| Stage | Source |
+| --- | --- |
+| room SCR + LY2 | `MGR_ModCopy/GameData/st3/r301.dat` (loose override written by Build & Install); CPK row `st3/r301.dat` if absent |
+| room textures | `GameData/st3/r301.dtt` loose, else CPK row `st3/r301.dtt` -> `r301scr.wtb` |
+| phase (EnemySet/sub/pos/psca/ItemInsta) | `data001.cpk` row `phe/pe01.dat` |
+| collision preview | `work/havok/clean_col.xml` baseline (installed HKX shape ids are renumbered and cannot drive edits) |
+| custom collision boxes | `_hvk_*` bodies read from the installed room HKX (needs the Havok exe; new-mesh boxes are excluded) |
+| prop meshes/textures | `GameData/<cat>/` and `catalog/props/<cat>/` (unchanged) |
+
+Extraction uses `reversing/custom-level/work/pydeps_cri/bin/cricodecs.exe` and
+is cached by content hash in `work/editor/imported/`. Switching `Source` to
+**Workspace snapshots** restores the old `work/rooms` + `work/editor` reads.
 
 ## Layout
 
@@ -84,8 +104,9 @@ See `docs/PROP-CATALOG.md` for the full workflow and
 
 ## Pickups (ItemInsta)
 
-The **MGR Pickups (ItemInsta)** panel imports the phase's 9 existing pickups as
-markers under `MGR_Items`, lets new pickups be placed by item name, and exports
+The **MGR Pickups (ItemInsta)** panel works with the phase's existing pickups
+as markers under `MGR_Items` (imported by the unified **Import Level**
+button), lets new pickups be placed by item name, and exports
 the edited/new units to `phase_edited/pe01_ItemInsta.bxm`. Build & Install
 passes that file into the phase merge.
 

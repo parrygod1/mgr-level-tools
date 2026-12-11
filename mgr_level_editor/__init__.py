@@ -1,7 +1,7 @@
 bl_info = {
     "name": "MGR Level Editor",
     "author": "custom tooling",
-    "version": (0, 2, 8),
+    "version": (0, 3, 1),
     "blender": (5, 3, 0),
     "description": "Metal Gear Rising level authoring helpers (scene, prop catalog, collision, export)",
     "category": "Import-Export",
@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import bmesh
 import bpy
 import bpy.utils.previews
 
@@ -25,6 +26,8 @@ CATALOG_DIR = ADDON_DIR / "catalog"
 TOOLS = ROOT / "reversing/level-structure/tools"
 WORK = ROOT / "reversing/level-structure/work"
 PROJECT = WORK / "editor/project.json"
+GAME_DIR = Path("D:/Games/MGR_ModCopy")
+PROPS_DIR = CATALOG_DIR / "props"
 PY = sys.executable
 
 CATALOG_CATEGORIES = (
@@ -55,51 +58,6 @@ def run(script, *args):
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr[-2000:] or f"{script} failed")
     return proc.stdout
-
-
-class MGR_OT_import_room(bpy.types.Operator):
-    bl_idname = "mgr.import_room"
-    bl_label = "Import Room Meshes"
-    bl_description = "Import SCR meshes with the built-in WMB parser"
-
-    filepath: bpy.props.StringProperty(
-        name="SCR file",
-        subtype="FILE_PATH",
-        default=str(WORK / "rooms/r301.dat/r301.scr"),
-    )
-    wtb_path: bpy.props.StringProperty(
-        name="WTB (optional)",
-        subtype="FILE_PATH",
-        default=str(WORK / "rooms/r301.dtt/r301scr.wtb"),
-    )
-
-    def execute(self, context):
-        from .importer import import_room
-        info = import_room(self.filepath, wtb_path=self.wtb_path)
-        self.report({"INFO"}, f'imported {info["objects"]} objects from {info["models"]} models')
-        return {"FINISHED"}
-
-
-class MGR_OT_import_props(bpy.types.Operator):
-    bl_idname = "mgr.import_props"
-    bl_label = "Import LY2 Props"
-
-    filepath: bpy.props.StringProperty(
-        name="LY2 file", subtype="FILE_PATH",
-        default=str(WORK / "rooms/clean_r301/r301.ly2"))
-    game_dir: bpy.props.StringProperty(
-        name="Game directory", subtype="DIR_PATH",
-        default="D:/Games/MGR_ModCopy")
-    props_dir: bpy.props.StringProperty(
-        name="Extracted props", subtype="DIR_PATH",
-        default="D:/Games/Metal Gear Rising - Revengeance/reversing/addon/catalog/props")
-
-    def execute(self, context):
-        from .props import import_props
-        info = import_props(self.filepath, self.game_dir, self.props_dir,
-                            project_path=str(PROJECT))
-        self.report({"INFO"}, f'props: {info["groups"]} groups, {info["objects"]} objects')
-        return {"FINISHED"}
 
 
 class MGR_OT_export_ly2(bpy.types.Operator):
@@ -270,92 +228,84 @@ class MGR_OT_delete_prop(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class MGR_OT_fix_prop_transforms(bpy.types.Operator):
-    bl_idname = "mgr.fix_prop_transforms"
-    bl_label = "Snap Props To Ground + Yaw Only"
-    bl_description = "Clear tilt and vertical offset; LY2 stores only a yaw rotation"
+def _group_prop_instances(coll=None):
+    """Parent each LY2 prop instance's meshes under one selectable empty.
 
-    def execute(self, context):
+    Returns the number of new empties created. Instances imported already
+    grouped (or added from the catalog) are left untouched.
+    """
+    if coll is None:
         coll = bpy.data.collections.get("MGR_Props")
-        if coll is None:
-            return {"CANCELLED"}
-        fixed = 0
-        for ob in coll.objects:
-            if ob.type != "EMPTY" or "mgr_prop" not in ob:
-                continue
-            e = ob.matrix_world.to_euler()
-            ob.rotation_mode = "XYZ"
-            # Prop empties keep the (90deg, 0, yaw) base rotation of the
-            # imported meshes; only the yaw is authored (LY2 stores yaw only).
-            ob.rotation_euler = (math.radians(90), 0.0, e.z)
-            ob.location.z = 0.0
-            ob.empty_display_type = "PLAIN_AXES"
-            ob.empty_display_size = 0.5
-            for child in ob.children:
-                child.hide_select = True
-            fixed += 1
-        bpy.context.view_layer.update()
-        self.report({"INFO"}, f"fixed {fixed} prop instances")
-        return {"FINISHED"}
+    if coll is None:
+        return 0
+    groups = {}
+    for ob in coll.objects:
+        if ob.type == "MESH" and "mgr_prop" in ob and "mgr_instance" in ob:
+            groups.setdefault((ob["mgr_prop"], int(ob["mgr_instance"])), []).append(ob)
+    made = 0
+    for (prop, idx), obs in groups.items():
+        if obs[0].parent and "mgr_prop" in obs[0].parent:
+            continue
+        emp = bpy.data.objects.new(f"{prop}_{idx}", None)
+        coll.objects.link(emp)
+        emp.matrix_world = obs[0].matrix_world.copy()
+        emp["mgr_prop"] = prop
+        emp["mgr_instance"] = idx
+        ident = obs[0].get("mgr_id")
+        if ident:
+            emp["mgr_id"] = ident
+        inv = emp.matrix_world.inverted()
+        for ob in obs:
+            ob.parent = emp
+            ob.matrix_parent_inverse = inv
+        made += 1
+    return made
 
 
-class MGR_OT_group_props(bpy.types.Operator):
-    bl_idname = "mgr.group_props"
-    bl_label = "Group Prop Instances"
-    bl_description = "Parent each LY2 prop instance under one empty for easy moving"
+def _normalize_prop_handles(coll=None):
+    """Make prop handles yaw-only, axis-style, with unselectable children.
 
-    def execute(self, context):
+    The instance position is authored data (props sit on bridges, rooftops,
+    etc.), so this must never move the handle. LY2 stores only a yaw
+    rotation: keep the imported (90deg, 0, yaw) base and clear any tilt.
+    """
+    if coll is None:
         coll = bpy.data.collections.get("MGR_Props")
-        if coll is None:
-            return {"CANCELLED"}
-        groups = {}
-        for ob in coll.objects:
-            if ob.type == "MESH" and "mgr_prop" in ob and "mgr_instance" in ob:
-                groups.setdefault((ob["mgr_prop"], int(ob["mgr_instance"])), []).append(ob)
-        made = 0
-        for (prop, idx), obs in groups.items():
-            if obs[0].parent and "mgr_prop" in obs[0].parent:
-                continue
-            emp = bpy.data.objects.new(f"{prop}_{idx}", None)
-            coll.objects.link(emp)
-            emp.matrix_world = obs[0].matrix_world.copy()
-            emp["mgr_prop"] = prop
-            emp["mgr_instance"] = idx
-            ident = obs[0].get("mgr_id")
-            if ident:
-                emp["mgr_id"] = ident
-            inv = emp.matrix_world.inverted()
-            for ob in obs:
-                ob.parent = emp
-                ob.matrix_parent_inverse = inv
-            made += 1
-        self.report({"INFO"}, f"grouped {made} prop instances")
-        return {"FINISHED"}
+    if coll is None:
+        return 0
+    bpy.context.view_layer.update()
+    fixed = 0
+    for ob in coll.objects:
+        if ob.type != "EMPTY" or "mgr_prop" not in ob:
+            continue
+        e = ob.matrix_world.to_euler()
+        ob.rotation_mode = "XYZ"
+        ob.rotation_euler = (math.radians(90), 0.0, e.z)
+        ob.empty_display_type = "PLAIN_AXES"
+        ob.empty_display_size = 0.5
+        for child in ob.children:
+            child.hide_select = True
+        fixed += 1
+    bpy.context.view_layer.update()
+    return fixed
 
 
-class MGR_OT_toggle_prop_variants(bpy.types.Operator):
-    bl_idname = "mgr.toggle_prop_variants"
-    bl_label = "Toggle Hidden Prop Variants"
-    bl_description = "Show/hide destroyed, duplicate and alternate intact prop meshes"
+def _hide_prop_variants(coll=None):
+    """Hide every tagged variant mesh in the viewport (eye icon only).
 
-    def execute(self, context):
-        from .props import hide_variant_viewport
+    Destroyed/duplicate/alternate meshes stay hidden by default; reveal
+    individual ones with the Outliner eye icon or H/Alt+H.
+    """
+    from .props import hide_variant_viewport
+    if coll is None:
         coll = bpy.data.collections.get("MGR_Props")
-        if coll is None:
-            self.report({"ERROR"}, "no MGR_Props collection")
-            return {"CANCELLED"}
-        objs = [o for o in coll.all_objects if o.get("mgr_variant")]
-        if not objs:
-            self.report({"INFO"}, "no tagged prop variants")
-            return {"CANCELLED"}
-        # Legacy imports used hide_viewport (monitor icon). Treat that as hidden
-        # and migrate it to the eye icon so H/Alt+H can always reveal it.
-        hidden = all(o.hide_get() or o.hide_viewport for o in objs)
-        for ob in objs:
-            ob.hide_render = False
-            hide_variant_viewport(ob, not hidden)
-        self.report({"INFO"}, f"{'shown' if hidden else 'hidden'} {len(objs)} variant meshes")
-        return {"FINISHED"}
+    if coll is None:
+        return 0
+    objs = [o for o in coll.all_objects if o.get("mgr_variant")]
+    for ob in objs:
+        ob.hide_render = False
+        hide_variant_viewport(ob, True)
+    return len(objs)
 
 
 def _marker_material(kind):
@@ -429,119 +379,72 @@ def _restyle_markers():
     return count
 
 
-class MGR_OT_restyle_markers(bpy.types.Operator):
-    bl_idname = "mgr.restyle_markers"
-    bl_label = "Restyle Phase Markers"
-    bl_description = "Reapply the shared enemy/spawn/trigger colors to existing phase markers"
+def _import_phase_markers(enemy_path, sub_path, trig_path):
+    """Create the MGR_Phase collection from the edited phase BXM files.
 
-    def execute(self, context):
-        count = _restyle_markers()
-        if count:
-            self.report({"INFO"}, f"restyled {count} phase markers")
-            return {"FINISHED"}
-        self.report({"WARNING"}, "no MGR_Phase markers found")
-        return {"CANCELLED"}
+    Existing markers are restyled first so a re-import in the same scene
+    keeps the shared palette colors.
+    """
+    from .phase import read_enemies, read_spawns, read_triggers
+    _restyle_markers()
+    coll = bpy.data.collections.new("MGR_Phase")
+    bpy.context.scene.collection.children.link(coll)
 
+    cubes = {}
 
-class MGR_OT_import_phase(bpy.types.Operator):
-    bl_idname = "mgr.import_phase"
-    bl_label = "Import Phase Markers"
+    def cube_mesh(kind):
+        if kind in cubes:
+            return cubes[kind]
+        me = bpy.data.meshes.new(f"MGR_{kind}")
+        v = [(-.5, -.5, -.5), (.5, -.5, -.5), (.5, .5, -.5), (-.5, .5, -.5),
+             (-.5, -.5, .5), (.5, -.5, .5), (.5, .5, .5), (-.5, .5, .5),
+             # forward arrow along +Y
+             (-.08, .5, -.08), (.08, .5, -.08), (.08, 1.1, -.08), (-.08, 1.1, -.08),
+             (-.08, .5, .08), (.08, .5, .08), (.08, 1.1, .08), (-.08, 1.1, .08),
+             (-.3, 1.1, -.3), (.3, 1.1, -.3), (.3, 1.1, .3), (-.3, 1.1, .3),
+             (0, 1.6, 0)]
+        f = [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1),
+             (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0),
+             (8, 9, 10, 11), (9, 13, 14, 10),
+             (13, 12, 15, 14), (12, 8, 11, 15),
+             (16, 17, 20), (17, 18, 20), (18, 19, 20), (19, 16, 20),
+             (16, 19, 18, 17)]
+        me.from_pydata(v, [], f)
+        me.update()
+        me.materials.append(_marker_material(kind))
+        cubes[kind] = me
+        return me
 
-    enemy_path: bpy.props.StringProperty(
-        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_EnemySet.bxm"))
-    sub_path: bpy.props.StringProperty(
-        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_sub.bxm"))
-    trig_path: bpy.props.StringProperty(
-        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_pos.bxm"))
+    def add(name, kind, idx, pos, ident, style_kind=None, props=None):
+        style_kind = style_kind or kind
+        ob = bpy.data.objects.new(name, cube_mesh(style_kind))
+        ob.scale = (MARKER_STYLES[style_kind]["size"],) * 3
+        ob.location = (pos[0], -pos[2], pos[1])
+        coll.objects.link(ob)
+        ob["mgr_kind"] = kind
+        ob["mgr_marker_style"] = style_kind
+        ob["mgr_index"] = idx
+        ob["mgr_id"] = str(ident)
+        for key, value in (props or {}).items():
+            ob[key] = value
+        _apply_marker_style(ob, style_kind)
 
-    def execute(self, context):
-        from .phase import read_enemies, read_spawns, read_triggers
-        _restyle_markers()
-        coll = bpy.data.collections.new("MGR_Phase")
-        context.scene.collection.children.link(coll)
-
-        cubes = {}
-
-        def cube_mesh(kind):
-            if kind in cubes:
-                return cubes[kind]
-            me = bpy.data.meshes.new(f"MGR_{kind}")
-            v = [(-.5, -.5, -.5), (.5, -.5, -.5), (.5, .5, -.5), (-.5, .5, -.5),
-                 (-.5, -.5, .5), (.5, -.5, .5), (.5, .5, .5), (-.5, .5, .5),
-                 # forward arrow along +Y
-                 (-.08, .5, -.08), (.08, .5, -.08), (.08, 1.1, -.08), (-.08, 1.1, -.08),
-                 (-.08, .5, .08), (.08, .5, .08), (.08, 1.1, .08), (-.08, 1.1, .08),
-                 (-.3, 1.1, -.3), (.3, 1.1, -.3), (.3, 1.1, .3), (-.3, 1.1, .3),
-                 (0, 1.6, 0)]
-            f = [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1),
-                 (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0),
-                 (8, 9, 10, 11), (9, 13, 14, 10),
-                 (13, 12, 15, 14), (12, 8, 11, 15),
-                 (16, 17, 20), (17, 18, 20), (18, 19, 20), (19, 16, 20),
-                 (16, 19, 18, 17)]
-            me.from_pydata(v, [], f)
-            me.update()
-            me.materials.append(_marker_material(kind))
-            cubes[kind] = me
-            return me
-
-        def add(name, kind, idx, pos, ident, style_kind=None, props=None):
-            style_kind = style_kind or kind
-            ob = bpy.data.objects.new(name, cube_mesh(style_kind))
-            ob.scale = (MARKER_STYLES[style_kind]["size"],) * 3
-            ob.location = (pos[0], -pos[2], pos[1])
-            coll.objects.link(ob)
-            ob["mgr_kind"] = kind
-            ob["mgr_marker_style"] = style_kind
-            ob["mgr_index"] = idx
-            ob["mgr_id"] = str(ident)
-            for key, value in (props or {}).items():
-                ob[key] = value
-            _apply_marker_style(ob, style_kind)
-
-        n = 0
-        for e in read_enemies(open(self.enemy_path, "rb").read()):
-            wave = e.get("group_index") == 1
-            add(f'Enemy_{e["index"]}_{e["id"]}', "enemy", e["index"], e["pos"], e["id"],
-                style_kind="enemy_wave" if wave else "enemy",
-                props={"mgr_enemy_group": e.get("group", ""),
-                       "mgr_enemy_group_index": e.get("group_index", -1),
-                       "mgr_enemy_corps": e.get("corps", -1)})
-            n += 1
-        for s in read_spawns(open(self.sub_path, "rb").read()):
-            add(f'Spawn_{s["index"]}_{s["name"]}', "spawn", s["index"], s["pos"], s["name"])
-            n += 1
-        for t in read_triggers(open(self.trig_path, "rb").read()):
-            add(f'Trigger_{t["index"]}_{t["id"]}', "trigger", t["index"], t["pos"], t["id"])
-            n += 1
-        self.report({"INFO"}, f"imported {n} phase markers")
-        return {"FINISHED"}
-
-
-class MGR_OT_import_areas(bpy.types.Operator):
-    bl_idname = "mgr.import_areas"
-    bl_label = "Import Area Volumes"
-    bl_description = ("Preview psca trigger volumes as solid meshes; the custom "
-                      "trigger area is highlighted")
-
-    psca_path: bpy.props.StringProperty(
-        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_psca.bxm"))
-    trigger_ids: bpy.props.StringProperty(
-        name="Trigger area ids", default="14",
-        description="Comma-separated psca area ids to highlight as custom triggers")
-
-    def execute(self, context):
-        from .areas import build_area_preview
-        try:
-            ids = [int(x) for x in self.trigger_ids.replace(";", ",").split(",") if x.strip()]
-        except ValueError:
-            self.report({"ERROR"}, "trigger area ids must be comma-separated integers")
-            return {"CANCELLED"}
-        data = open(self.psca_path, "rb").read()
-        info = build_area_preview(data, trigger_ids=ids)
-        self.report({"INFO"}, f"imported {info['areas']} area volumes "
-                              f"({info['triggers']} custom trigger)")
-        return {"FINISHED"}
+    n = 0
+    for e in read_enemies(open(enemy_path, "rb").read()):
+        wave = e.get("group_index") == 1
+        add(f'Enemy_{e["index"]}_{e["id"]}', "enemy", e["index"], e["pos"], e["id"],
+            style_kind="enemy_wave" if wave else "enemy",
+            props={"mgr_enemy_group": e.get("group", ""),
+                   "mgr_enemy_group_index": e.get("group_index", -1),
+                   "mgr_enemy_corps": e.get("corps", -1)})
+        n += 1
+    for s in read_spawns(open(sub_path, "rb").read()):
+        add(f'Spawn_{s["index"]}_{s["name"]}', "spawn", s["index"], s["pos"], s["name"])
+        n += 1
+    for t in read_triggers(open(trig_path, "rb").read()):
+        add(f'Trigger_{t["index"]}_{t["id"]}', "trigger", t["index"], t["pos"], t["id"])
+        n += 1
+    return n
 
 
 class MGR_OT_export_phase(bpy.types.Operator):
@@ -713,6 +616,179 @@ def havok_exe():
     return Path(raw) if raw else WORK / "havok/HavokAssetCc.exe"
 
 
+def _import_custom_boxes(boxes, collection_name="CustomBoxes"):
+    """Recreate the build's CustomBoxes as editable unit-cube colliders."""
+    from .collision import style_collision_object
+    coll = bpy.data.collections.get(collection_name)
+    if coll is None:
+        coll = bpy.data.collections.new(collection_name)
+        bpy.context.scene.collection.children.link(coll)
+    existing = {o.name for o in coll.all_objects}
+    made = 0
+    for box in boxes:
+        name = str(box["name"])
+        if name in existing:
+            continue
+        mesh = bpy.data.meshes.new(f"box_{name}")
+        bm = bmesh.new()
+        try:
+            bmesh.ops.create_cube(bm, size=2.0)
+        finally:
+            bm.to_mesh(mesh)
+            bm.free()
+        mesh.update()
+        ob = bpy.data.objects.new(name, mesh)
+        coll.objects.link(ob)
+        cx, cy, cz = box["center"]
+        hx, hy, hz = box["half"]
+        ob.location = (cx, -cz, cy)
+        ob.scale = (hx, hz, hy)
+        ob["hk_name"] = box.get("hk_name") or f"_hvk_{name}"
+        style_collision_object(ob, "box")
+        made += 1
+    return made
+
+
+class MGR_OT_import_all(bpy.types.Operator):
+    bl_idname = "mgr.import_all"
+    bl_label = "Import Level"
+    bl_description = ("Import the page's room meshes, LY2 props (grouped and "
+                      "yaw-fixed, variants hidden), phase markers, area "
+                      "volumes, collision and pickups from the installed "
+                      "build. Stages whose collection already exists are "
+                      "skipped")
+
+    source: bpy.props.EnumProperty(
+        name="Source",
+        items=[
+            ("INSTALLED", "Installed build",
+             "Read the level the game loads: loose st3/r301.dat and the "
+             "phe/pe01.dat phase row in data001.cpk"),
+            ("WORKSPACE", "Workspace snapshots",
+             "Read the extracted copies under level-structure/work (legacy, "
+             "may be stale)"),
+        ],
+        default="INSTALLED")
+    trigger_ids: bpy.props.StringProperty(
+        name="Trigger area ids", default="14",
+        description="Comma-separated psca area ids to highlight as custom triggers")
+
+    def execute(self, context):
+        from . import game_source
+        from . import items as items_mod
+        try:
+            plan = game_source.resolve(self.source, converter=havok_exe())
+        except Exception as exc:
+            self.report({"ERROR"}, f"cannot read level source: {exc}")
+            return {"CANCELLED"}
+        paths = plan["paths"]
+        for line in plan.get("report") or []:
+            print("MGR IMPORT SOURCE", line)
+
+        done = []
+        errors = []
+
+        def stage(label, fn):
+            try:
+                text = fn()
+            except Exception as exc:
+                errors.append(f"{label}: {exc}")
+                print(f"MGR IMPORT ERROR {label}: {exc}")
+                return
+            if text:
+                done.append(text)
+
+        if bpy.data.collections.get("MGR_Level") is None:
+            def room_stage():
+                from .importer import import_room
+                info = import_room(paths["scr"], wtb_path=paths["wtb"])
+                return (f'room {info["objects"]} objects '
+                        f'from {info["models"]} models')
+            stage("room", room_stage)
+        else:
+            done.append("room skipped (already imported)")
+
+        if bpy.data.collections.get("MGR_Props") is None:
+            def props_stage():
+                from .props import import_props
+                info = import_props(paths["ly2"], str(GAME_DIR),
+                                    str(PROPS_DIR), project_path=str(PROJECT))
+                bpy.context.view_layer.update()
+                grouped = _group_prop_instances()
+                bpy.context.view_layer.update()
+                fixed = _normalize_prop_handles()
+                hidden = _hide_prop_variants()
+                extra = (f', {info["missing"]} models without a mesh'
+                         if info.get("missing") else "")
+                return (f'props {info["objects"]} objects in '
+                        f'{info["groups"]} groups ({grouped} grouped, '
+                        f'{fixed} yaw-fixed, {hidden} variants hidden{extra})')
+            stage("props", props_stage)
+        else:
+            done.append("props skipped (already imported)")
+
+        if bpy.data.collections.get("MGR_Phase") is None:
+            def phase_stage():
+                n = _import_phase_markers(paths["enemies"], paths["sub"],
+                                          paths["trig"])
+                return f"phase {n} markers"
+            stage("phase", phase_stage)
+        else:
+            done.append("phase skipped (already imported)")
+
+        if bpy.data.collections.get("MGR_Areas") is None:
+            def areas_stage():
+                from .areas import build_area_preview
+                try:
+                    ids = [int(x) for x in self.trigger_ids.replace(";", ",").split(",")
+                           if x.strip()]
+                except ValueError:
+                    raise ValueError(
+                        "trigger area ids must be comma-separated integers")
+                data = open(paths["psca"], "rb").read()
+                info = build_area_preview(data, trigger_ids=ids)
+                return (f'area volumes {info["areas"]} '
+                        f'({info["triggers"]} custom trigger)')
+            stage("areas", areas_stage)
+        else:
+            done.append("areas skipped (already imported)")
+
+        if bpy.data.collections.get("Collision") is None:
+            def collision_stage():
+                result = _import_collision_stage(paths["collision"])
+                count = result["objects"] if result else 0
+                return f"collision {count} volumes"
+            stage("collision", collision_stage)
+        else:
+            done.append("collision skipped (already imported)")
+
+        if bpy.data.collections.get(items_mod.COLLECTION) is None:
+            def items_stage():
+                made = items_mod.import_items(path=paths["items"], replace=True)
+                return f"pickups {len(made)} markers"
+            stage("pickups", items_stage)
+        else:
+            done.append("pickups skipped (already imported)")
+
+        boxes = (plan.get("boxes") or {}).get("boxes") or []
+        if boxes:
+            def boxes_stage():
+                made = _import_custom_boxes(boxes)
+                return f"custom boxes {made}"
+            stage("boxes", boxes_stage)
+
+        summary = "; ".join(done)
+        source = plan.get("report", ["source: " + self.source])
+        print(f"MGR IMPORT {summary}")
+        if errors:
+            self.report({"ERROR"},
+                        f'import errors: {"; ".join(errors)} | done: {summary}')
+            return {"CANCELLED"}
+        self.report({"INFO"}, f'imported {self.source.lower()} level '
+                              f'({source[0]}): {summary}')
+        return {"FINISHED"}
+
+
 class MGR_OT_build_install(bpy.types.Operator):
     bl_idname = "mgr.build_install"
     bl_label = "Build & Install"
@@ -771,15 +847,21 @@ class MGR_OT_build_install(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class MGR_OT_import_collision(bpy.types.Operator):
-    bl_idname = "mgr.import_collision"
-    bl_label = "Import Collision JSON"
-
-    def execute(self, context):
-        exec(compile((ADDON_TOOLS / "blender_import_collision.py").read_text(), "blender_import_collision.py", "exec"),
-             {"__name__": "__main__"})
-        self.report({"INFO"}, "collision imported")
-        return {"FINISHED"}
+def _import_collision_stage(path=None):
+    """Run the collision JSON importer script; returns its result dict."""
+    import os
+    added = False
+    if path is not None:
+        os.environ["MGR_COLLISION_JSON"] = str(path)
+        added = True
+    try:
+        namespace = {"__name__": "__main__"}
+        exec(compile((ADDON_TOOLS / "blender_import_collision.py").read_text(),
+                     "blender_import_collision.py", "exec"), namespace)
+    finally:
+        if added:
+            os.environ.pop("MGR_COLLISION_JSON", None)
+    return namespace.get("result")
 
 
 class MGR_OT_export_collision(bpy.types.Operator):
@@ -1191,22 +1273,6 @@ class MGR_PT_prop_catalog(bpy.types.Panel):
                             "stage it.", icon="INFO")
 
 
-class MGR_OT_import_items(bpy.types.Operator):
-    bl_idname = "mgr.import_items"
-    bl_label = "Import Pickups (ItemInsta)"
-    bl_description = "Import the phase's ItemInsta pickups into MGR_Items markers"
-
-    def execute(self, context):
-        from . import items
-        try:
-            made = items.import_items(replace=True)
-        except Exception as exc:
-            self.report({"ERROR"}, f"item import failed: {exc}")
-            return {"CANCELLED"}
-        self.report({"INFO"}, f"imported {len(made)} pickup markers")
-        return {"FINISHED"}
-
-
 class MGR_OT_add_item(bpy.types.Operator):
     bl_idname = "mgr.add_item"
     bl_label = "Add Pickup At Cursor"
@@ -1340,7 +1406,6 @@ class MGR_PT_items(bpy.types.Panel):
         coll = bpy.data.collections.get(items.COLLECTION)
         count = len([o for o in (coll.objects if coll else [])
                      if o.type == "EMPTY" and "mgr_item_alias" in o])
-        layout.operator("mgr.import_items", icon="IMPORT")
         layout.label(text=f"{count} pickup markers")
         if not hasattr(scene, "mgr_item_preset"):
             layout.label(text="Pickup properties are not registered",
@@ -1409,16 +1474,10 @@ class MGR_PT_panel(bpy.types.Panel):
             count = len([o for o in geometry.all_objects if o.type == "MESH"])
             layout.label(text=f"{count} custom mesh(es)", icon="MESH_DATA")
         layout.separator()
-        layout.operator("mgr.import_room")
-        layout.operator("mgr.import_props")
-        layout.operator("mgr.import_phase")
-        layout.operator("mgr.import_areas")
-        layout.operator("mgr.restyle_markers")
-        layout.operator("mgr.import_collision")
+        layout.operator("mgr.import_all", icon="IMPORT")
+        layout.label(text="reads the installed build", icon="INFO")
+        layout.label(text="existing collections are kept")
         layout.operator("mgr.stamp_material")
-        layout.operator("mgr.group_props")
-        layout.operator("mgr.fix_prop_transforms")
-        layout.operator("mgr.toggle_prop_variants")
         layout.operator("mgr.duplicate_prop")
         layout.operator("mgr.delete_prop")
         layout.separator()
@@ -1430,16 +1489,12 @@ CLASSES = (MGR_AddonPreferences, MGR_PropCatalogItem, MGR_UL_prop_catalog,
            MGR_OT_catalog_reload, MGR_OT_catalog_debug,
            MGR_OT_catalog_add, MGR_OT_catalog_rename,
            MGR_OT_stamp_material, MGR_OT_check_project,
-           MGR_OT_build_install,
-           MGR_OT_import_room, MGR_OT_import_props, MGR_OT_import_phase,
-           MGR_OT_import_areas, MGR_OT_restyle_markers,
-           MGR_OT_import_collision, MGR_OT_export_collision, MGR_OT_export_wmb,
+           MGR_OT_import_all, MGR_OT_build_install,
+           MGR_OT_export_collision, MGR_OT_export_wmb,
            MGR_OT_export_ly2, MGR_OT_export_phase,
-           MGR_OT_group_props, MGR_OT_fix_prop_transforms,
            MGR_OT_duplicate_prop, MGR_OT_delete_prop,
-           MGR_OT_toggle_prop_variants,
            MGR_OT_add_box, MGR_PT_panel, MGR_PT_prop_catalog,
-           MGR_OT_import_items, MGR_OT_add_item, MGR_OT_export_items,
+           MGR_OT_add_item, MGR_OT_export_items,
            MGR_OT_delete_item, MGR_PT_items)
 
 

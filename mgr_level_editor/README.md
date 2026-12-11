@@ -1,21 +1,32 @@
-# MGR Level Editor (Blender 5.3 addon, v0.2.4)
+# MGR Level Editor (Blender 5.3 addon, v0.3.1)
 
 Standalone level authoring addon. No MGR2Blender2MGR code is used.
 
 ## Operators (3D View → Sidebar → MGR)
 
-- `mgr.import_room` — native SCR + WMB import with WTB textures.
-- `mgr.import_props` — native LY2 prop import; reads prop `.dat` (mesh) and
-  `.dtt` (textures) from `GameData/<cat>/` or `reversing/addon/catalog/props/<cat>/`.
-- `mgr.import_collision` — collision JSON as wireframe hulls.
+- `mgr.import_all` — the one import button. Reads the **installed build** by
+  default: room SCR + LY2 from `MGR_ModCopy/GameData/st3/r301.dat` (the loose
+  override Build & Install writes; the CPK row is the fallback), room textures
+  from `st3/r301.dtt`, the phase (EnemySet/sub/pos/psca/ItemInsta) from
+  `data001.cpk` -> `phe/pe01.dat`, and the collision baseline from
+  `work/havok/clean_col.xml`. Then imports SCR room meshes with WTB textures,
+  LY2 props (grouped under handles, yaw-only with children unselectable,
+  variants hidden; prop `.dat`/`.dtt` from `GameData/<cat>/` or
+  `reversing/addon/catalog/props/<cat>/`), phase markers (restyled), psca
+  area volumes, collision hulls, the build's `CustomBoxes`, and ItemInsta
+  pickups. Prop positions come straight from the installed LY2 (elevated props
+  stay elevated); import never re-grounds them. Variants are hidden by default
+  and can be revealed with the Outliner eye. Stages whose collection already
+  exists are skipped. `Source` can be switched to **Workspace snapshots** for
+  the legacy `work/` copies.
 - `mgr.export_collision` — moved hulls / CustomBoxes to JSON.
 - `mgr.export_wmb` — mesh vertices to WMB patch JSON (uses `mgr_indices`).
 - `mgr.export_ly2` — patches LY2 instance transforms from `MGR_Props`.
 - `mgr.catalog_add` — add a catalog model as a new LY2 instance at the cursor.
 - `mgr.catalog_reload` / `mgr.catalog_debug` — reload catalog data / write debug.txt.
 - `mgr.catalog_rename` — save a searchable display name.
-- `mgr.import_items` / `mgr.add_item` / `mgr.export_items` — ItemInsta pickup
-  markers and phase authoring.
+- `mgr.add_item` / `mgr.export_items` — ItemInsta pickup markers and phase
+  authoring (imported by `mgr.import_all`).
 - `mgr.add_box` — collider cube in `CustomBoxes`.
 
 ## Format modules

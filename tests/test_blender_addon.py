@@ -98,7 +98,8 @@ def cube_object(name, collection, location=(0, 0, 0)):
 def main():
     addon_utils.enable("mgr_level_editor", default_set=True, persistent=True)
     import mgr_level_editor as addon
-    from mgr_level_editor import areas, collision, items, newmesh_batch
+    from mgr_level_editor import (areas, collision, game_source, items,
+                                  newmesh_batch)
 
     blend = EDITOR / "r301_custom_v7.blend"
     project_before = sha(addon.PROJECT)
@@ -112,18 +113,23 @@ def main():
         check(isinstance(prefs, addon.MGR_AddonPreferences), "prefs class")
         check(addon.havok_exe().exists(), f"default havok exe: {addon.havok_exe()}")
 
-        # --- panels: no manual export buttons ------------------------------
+        # --- panels: one import button, no manual export/fixup buttons -----
         main_ops = draw_panel(addon.MGR_PT_panel).ops
+        check(main_ops == ["mgr.build_install", "mgr.check_project",
+                           "mgr.import_all", "mgr.stamp_material",
+                           "mgr.duplicate_prop", "mgr.delete_prop",
+                           "mgr.add_box"], main_ops)
         for gone in ("mgr.export_ly2", "mgr.export_phase", "mgr.export_collision",
-                     "mgr.export_wmb", "mgr.export_items", "mgr.export_new_mesh"):
+                     "mgr.export_wmb", "mgr.export_items", "mgr.export_new_mesh",
+                     "mgr.import_room", "mgr.import_props", "mgr.import_phase",
+                     "mgr.import_areas", "mgr.import_collision", "mgr.import_items",
+                     "mgr.group_props", "mgr.fix_prop_transforms",
+                     "mgr.toggle_prop_variants", "mgr.restyle_markers"):
             check(gone not in main_ops, f"{gone} still in main panel: {main_ops}")
-        for expected in ("mgr.build_install", "mgr.import_room",
-                         "mgr.delete_prop", "mgr.add_box"):
-            check(expected in main_ops, f"{expected} missing from main panel")
 
         item_layout = draw_panel(addon.MGR_PT_items, body=True)
-        check(item_layout.ops == ["mgr.import_items", "mgr.add_item",
-                                  "mgr.delete_item"], item_layout.ops)
+        check(item_layout.ops == ["mgr.add_item", "mgr.delete_item"],
+              item_layout.ops)
 
         # stale items submodule (no marker_for) must not crash the panel
         saved_marker_for = items.marker_for
@@ -248,6 +254,67 @@ def main():
         finally:
             addon.PROJECT = real_project
         check(sha(real_project) == project_before, "real project.json mutated")
+
+        # --- unified import fixups: group, yaw/snap, hide variants ----------
+        tmp_coll = bpy.data.collections.new("TmpImportFixup")
+        bpy.context.scene.collection.children.link(tmp_coll)
+        try:
+            loose_a = cube_object("tmp_prop_a", tmp_coll, (1.0, 2.0, 3.0))
+            loose_a["mgr_prop"] = "tmpprop"
+            loose_a["mgr_instance"] = 0
+            loose_b = cube_object("tmp_prop_b", tmp_coll, (1.0, 2.0, 3.0))
+            loose_b["mgr_prop"] = "tmpprop"
+            loose_b["mgr_instance"] = 0
+            loose_b["mgr_variant"] = True
+            bpy.context.view_layer.update()
+            grouped = addon._group_prop_instances(tmp_coll)
+            check(grouped == 1, grouped)
+            bpy.context.view_layer.update()
+            handle = next(o for o in tmp_coll.objects if o.type == "EMPTY")
+            check(len(handle.children) == 2, [c.name for c in handle.children])
+            fixed = addon._normalize_prop_handles(tmp_coll)
+            check(fixed == 1, fixed)
+            # elevation is authored data: normalizing must not move the handle
+            check(abs(handle.location.z - 3.0) < 1e-6, tuple(handle.location))
+            check(abs(handle.location.x - 1.0) < 1e-6
+                  and abs(handle.location.y - 2.0) < 1e-6, tuple(handle.location))
+            check(abs(handle.rotation_euler.y) < 1e-6
+                  and abs(handle.rotation_euler.x - 1.5707963) < 1e-4,
+                  tuple(handle.rotation_euler))
+            check(all(c.hide_select for c in handle.children),
+                  "prop children must stay unselectable")
+            hidden = addon._hide_prop_variants(tmp_coll)
+            check(hidden == 1, hidden)
+            check(loose_b.hide_get() and not loose_b.hide_viewport,
+                  "variant must be eye-hidden only")
+            check(not loose_a.hide_get(), "non-variant must stay visible")
+        finally:
+            for ob in list(tmp_coll.objects):
+                bpy.data.objects.remove(ob, do_unlink=True)
+            bpy.data.collections.remove(tmp_coll)
+
+        # --- custom collision boxes recreated as editable cubes ------------
+        box_coll = bpy.data.collections.get("CustomBoxes")
+        if box_coll is None:
+            box_coll = bpy.data.collections.new("CustomBoxes")
+            bpy.context.scene.collection.children.link(box_coll)
+        made = addon._import_custom_boxes(
+            [{"name": "unit_ground", "hk_name": "_hvk_unit_ground",
+              "center": [1.0, 2.0, 3.0], "half": [4.0, 0.5, 6.0]}],
+            collection_name=box_coll.name)
+        check(made == 1, made)
+        box = bpy.data.objects["unit_ground"]
+        check(tuple(round(v, 3) for v in box.location) == (1.0, -3.0, 2.0),
+              tuple(box.location))
+        check(tuple(round(v, 3) for v in box.scale) == (4.0, 6.0, 0.5),
+              tuple(box.scale))
+        check(box.get("hk_name") == "_hvk_unit_ground", box.get("hk_name"))
+        check(box.display_type == "SOLID" and box.show_wire, "box styling")
+        check(addon._import_custom_boxes(
+            [{"name": "unit_ground", "hk_name": "_hvk_unit_ground",
+              "center": [0, 0, 0], "half": [1, 1, 1]}],
+            collection_name=box_coll.name) == 0, "duplicate box added")
+        bpy.data.objects.remove(box, do_unlink=True)
 
         # --- newmesh batch: collection export + prune ------------------------
         geo = bpy.data.collections.get("MGR_CustomGeometry")
@@ -382,6 +449,56 @@ def main():
         check(not hasattr(addon, "fake_test_module"), "purge package attr")
         fresh = __import__("importlib").import_module("mgr_level_editor.items")
         check(hasattr(fresh, "marker_for"), "fresh items import")
+
+        # --- unified import on an already-imported scene is a safe no-op --
+        def stage_counts():
+            counts = {}
+            for name in ("MGR_Level", "MGR_Props", "MGR_Phase", "MGR_Areas",
+                         "Collision", "MGR_Items"):
+                coll = bpy.data.collections.get(name)
+                counts[name] = len(coll.all_objects) if coll else None
+            return counts
+
+        before_counts = stage_counts()
+        check(all(v for v in before_counts.values()), before_counts)
+
+        # import_all resolves its sources first; stub the build reader so the
+        # test never touches the 1.1 GB CPK or the loose room DAT.
+        real_source = game_source
+        calls = []
+        placeholder = {k: "unused" for k in
+                       ("scr", "ly2", "wtb", "enemies", "sub", "trig",
+                        "psca", "items", "collision")}
+
+        class FakeSource:
+            @staticmethod
+            def resolve(source="INSTALLED", converter=None):
+                calls.append(source)
+                return {"origin": "installed",
+                        "report": ["room: test", "phase: test"],
+                        "paths": dict(placeholder)}
+
+        class BrokenSource:
+            @staticmethod
+            def resolve(source="INSTALLED", converter=None):
+                raise RuntimeError("no installed build")
+
+        addon.game_source = FakeSource
+        try:
+            result = bpy.ops.mgr.import_all()
+            check(result == {"FINISHED"}, result)
+            check(calls == ["INSTALLED"], calls)
+            check(stage_counts() == before_counts,
+                  (before_counts, stage_counts()))
+
+            addon.game_source = BrokenSource
+            try:
+                bpy.ops.mgr.import_all()
+                raise AssertionError("broken source must cancel")
+            except RuntimeError as exc:
+                check("cannot read level source" in str(exc), str(exc))
+        finally:
+            addon.game_source = real_source
 
     check(sha(addon.PROJECT) == project_before, "project.json mutated by tests")
     check(Path(bpy.data.filepath) == blend,

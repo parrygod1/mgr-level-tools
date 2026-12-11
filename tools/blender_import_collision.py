@@ -12,6 +12,7 @@ readable; the display type is SOLID rather than WIRE.
 import bmesh
 import bpy
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -23,7 +24,8 @@ except ImportError:
     from mgr_level_editor.collision import (kind_for_volume,
                                              style_collision_object)
 
-COLLISION_JSON = r"D:/Games/Metal Gear Rising - Revengeance/reversing/level-structure/work/editor/collision.json"
+COLLISION_JSON = (os.environ.get("MGR_COLLISION_JSON")
+                  or r"D:/Games/Metal Gear Rising - Revengeance/reversing/level-structure/work/editor/collision.json")
 
 
 def bpos(p):

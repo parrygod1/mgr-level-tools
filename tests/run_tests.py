@@ -27,6 +27,7 @@ OFFLINE = [
     "test_project_manifest.py",
     "test_items_offline.py",
     "test_catalog_offline.py",
+    "test_game_source.py",
     "test_phase_bxm.py",
     "test_ly2_codec.py",
     "test_build_pipeline.py",

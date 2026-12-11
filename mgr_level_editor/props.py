@@ -446,9 +446,15 @@ def import_props(ly2_path, game_dir, props_dir, collection_name="MGR_Props",
     manifest = None
     if project_path is not None:
         manifest = project.load(project_path)
+        # This import rebuilds the scene from a build, so old bindings are no
+        # longer present; otherwise a later check sees duplicate claims.
+        for record in manifest["objects"].values():
+            if record.get("kind") == "prop":
+                record["present"] = False
 
     cache = {}
     objects = 0
+    missing = 0
     for group in ly2["groups"]:
         name = group["name"]
         meshes = cache.get(name)
@@ -457,6 +463,8 @@ def import_props(ly2_path, game_dir, props_dir, collection_name="MGR_Props",
             chunks = _load_dds_chunks(game_dir, name, props_dir) if wmb else []
             meshes = _build_meshes(wmb, name, chunks) if wmb else []
             cache[name] = meshes
+            if not meshes:
+                missing += 1
         for inst in group["instances"]:
             ident = None
             if manifest is not None:
@@ -504,4 +512,5 @@ def import_props(ly2_path, game_dir, props_dir, collection_name="MGR_Props",
                 objects += 1
     if manifest is not None:
         project.save(project_path, manifest)
-    return {"groups": ly2["group_count"], "objects": objects}
+    return {"groups": ly2["group_count"], "objects": objects,
+            "missing": missing}

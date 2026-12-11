@@ -114,8 +114,10 @@ python -X utf8 reversing/addon/tools/build_item_aliases.py
 
 3D View -> Sidebar -> MGR -> **MGR Pickups (ItemInsta)**.
 
-1. **Import Pickups (ItemInsta)** reads `pe01_ItemInsta.bxm` from the phase and
-   creates one marker per unit in `MGR_Items`.
+1. **Import Level** (`mgr.import_all`) reads the installed phase's
+   `pe01_ItemInsta.bxm` (`data001.cpk` -> `phe/pe01.dat`) and creates one marker
+   per unit in `MGR_Items`. The old standalone import button is gone; pickups
+   import with the room/props/phase in one click.
 2. Move the axis empty to reposition a pickup. Scale/rotation are ignored except
    Z rotation (written as `eRot`).
 3. Choose an item by name (`LifePack`, `RPG`, `Stinger`, ...) or enter a custom
@@ -128,7 +130,7 @@ python -X utf8 reversing/addon/tools/build_item_aliases.py
 There is no separate export button; the phase file
 `work/editor/phase_edited/pe01_ItemInsta.bxm` is written during the build.
 
-Deleting a marker removes its unit on export, but only after **Import Pickups**
+Deleting a marker removes its unit on export, but only after **Import Level**
 has created markers for the existing units. If no imported markers exist, the
 existing units are preserved and only newly added pickups are appended.
 Untouched units are exported byte-identically; only moved/edited units and new
