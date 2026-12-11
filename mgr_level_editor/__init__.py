@@ -1,7 +1,7 @@
 bl_info = {
     "name": "MGR Level Editor",
     "author": "custom tooling",
-    "version": (0, 3, 1),
+    "version": (0, 3, 4),
     "blender": (5, 3, 0),
     "description": "Metal Gear Rising level authoring helpers (scene, prop catalog, collision, export)",
     "category": "Import-Export",
@@ -49,6 +49,10 @@ CATALOG_CATEGORIES = (
 _PREVIEWS = None
 _LOAD_TIMER = None
 _POPULATE_ERROR = None
+_THUMB_ICONS = {}
+_CATALOG_INDEX = {"key": None, "groups": {}}
+_CATALOG_FILTER = {"key": None, "matched": [], "count": 0}
+_CATALOG_INDEX_VERSION = 0
 
 
 def run(script, *args):
@@ -917,6 +921,16 @@ class MGR_PropCatalogItem(bpy.types.PropertyGroup):
     thumb: bpy.props.StringProperty()
 
 
+def _invalidate_catalog_index():
+    global _CATALOG_INDEX_VERSION
+    _CATALOG_INDEX_VERSION += 1
+    _CATALOG_INDEX["key"] = None
+    _CATALOG_INDEX["groups"] = {}
+    _CATALOG_FILTER["key"] = None
+    _CATALOG_FILTER["matched"] = []
+    _CATALOG_FILTER["count"] = 0
+
+
 def _catalog_previews():
     global _PREVIEWS
     if _PREVIEWS is None:
@@ -925,22 +939,33 @@ def _catalog_previews():
 
 
 def _thumbnail_icon(item):
+    key = None
     try:
         key = "prop_" + str(item.ident)
+        cached = _THUMB_ICONS.get(key)
+        if cached is not None:
+            return cached
         previews = _catalog_previews()
         if key in previews:
-            return previews[key].icon_id
-        path = CATALOG_DIR / f"thumbs/{item.ident}.png"
-        if not path.exists():
-            return 0
-        return previews.load(key, str(path), "IMAGE").icon_id
+            icon = previews[key].icon_id
+        else:
+            path = CATALOG_DIR / f"thumbs/{item.ident}.png"
+            if not path.exists():
+                icon = 0
+            else:
+                icon = previews.load(key, str(path), "IMAGE").icon_id
+        _THUMB_ICONS[key] = icon
+        return icon
     except Exception as exc:
-        print(f"MGR thumbnail error for {item.ident}: {exc}")
+        print(f"MGR thumbnail error for {getattr(item, 'ident', item)}: {exc}")
+        if key is not None:
+            _THUMB_ICONS[key] = 0
         return 0
 
 
-def _item_matches(item, terms, category, addable_only):
-    if addable_only and not item.addable:
+def _item_matches(item, terms, category):
+    # Entries that cannot be placed are always hidden from the catalog.
+    if not item.addable:
         return False
     cat = item.category
     if category == "stage":
@@ -966,17 +991,66 @@ def _query_terms(scene):
             if t]
 
 
+def _catalog_groups(scene):
+    """Plain-Python (index, category, search) rows for placeable items.
+
+    Built once per scene/catalog version; filtering then runs over these
+    tuples instead of touching Blender RNA properties for every row on every
+    redraw.
+    """
+    items = scene.mgr_catalog_items
+    key = (scene.name, len(items), _CATALOG_INDEX_VERSION)
+    if _CATALOG_INDEX["key"] == key:
+        return _CATALOG_INDEX["groups"]
+    rows = []
+    for idx, item in enumerate(items):
+        if not item.addable:
+            continue
+        text = item.search or f"{item.ident} {item.label}".lower()
+        rows.append((idx, item.category, text))
+    groups = {
+        "ALL": rows,
+        "stage": [r for r in rows if r[1] in ("ba", "bh", "bm")],
+        "char": [r for r in rows if r[1] in ("em", "pl")],
+        "weapon": [r for r in rows if r[1] == "wp"],
+        "other": [r for r in rows if r[1] in ("it", "et")],
+    }
+    for cat in {r[1] for r in rows}:
+        groups.setdefault(cat, [r for r in rows if r[1] == cat])
+    _CATALOG_INDEX["key"] = key
+    _CATALOG_INDEX["groups"] = groups
+    return groups
+
+
+def _catalog_match_state(scene):
+    """(matched_flags, count) for the current query/category, cached."""
+    items = scene.mgr_catalog_items
+    terms = tuple(_query_terms(scene))
+    category = scene.mgr_catalog_category
+    key = (scene.name, len(items), _CATALOG_INDEX_VERSION, terms, category)
+    if _CATALOG_FILTER["key"] == key:
+        return _CATALOG_FILTER["matched"], _CATALOG_FILTER["count"]
+    groups = _catalog_groups(scene)
+    matched = [False] * len(items)
+    ordered = sorted(set(terms), key=len, reverse=True)
+    count = 0
+    for idx, _cat, text in groups.get(category, ()):
+        if all(term in text for term in ordered):
+            matched[idx] = True
+            count += 1
+    _CATALOG_FILTER["key"] = key
+    _CATALOG_FILTER["matched"] = matched
+    _CATALOG_FILTER["count"] = count
+    return matched, count
+
+
 def _selected_catalog_item(scene):
     idx = scene.mgr_catalog_index
     items = scene.mgr_catalog_items
-    if not (0 <= idx < len(items)):
+    matched, _count = _catalog_match_state(scene)
+    if not (0 <= idx < len(matched)) or not matched[idx]:
         return None
-    item = items[idx]
-    if not _item_matches(item, _query_terms(scene),
-                         scene.mgr_catalog_category,
-                         scene.mgr_catalog_addable_only):
-        return None
-    return item
+    return items[idx]
 
 
 def _write_panel_error(text):
@@ -994,14 +1068,15 @@ class MGR_UL_prop_catalog(bpy.types.UIList):
     def filter_items(self, context, data, propname):
         try:
             scene = context.scene
-            terms = _query_terms(scene)
-            category = scene.mgr_catalog_category
-            addable_only = scene.mgr_catalog_addable_only
-            flags = []
-            for item in getattr(data, propname):
-                flags.append(self.bitflag_filter_item if _item_matches(
-                    item, terms, category, addable_only) else 0)
-            return flags, []
+            items = getattr(data, propname)
+            matched, _count = _catalog_match_state(scene)
+            bit = self.bitflag_filter_item
+            if len(matched) != len(items):
+                terms = _query_terms(scene)
+                category = scene.mgr_catalog_category
+                return [bit if _item_matches(item, terms, category) else 0
+                        for item in items], []
+            return [bit if hit else 0 for hit in matched], []
         except Exception as exc:
             import traceback
             traceback.print_exc()
@@ -1042,9 +1117,11 @@ class MGR_OT_catalog_reload(bpy.types.Operator):
         if _PREVIEWS is not None:
             bpy.utils.previews.remove(_PREVIEWS)
             _PREVIEWS = None
+            _THUMB_ICONS.clear()
         try:
             catalog.load_catalog(force=True)
             count = catalog.populate_scene(context.scene)
+            _invalidate_catalog_index()
             context.scene.mgr_catalog_loaded = bool(count)
             context.scene.mgr_catalog_index = 0
             _POPULATE_ERROR = None if count else "catalog.json has no entries"
@@ -1056,49 +1133,6 @@ class MGR_OT_catalog_reload(bpy.types.Operator):
             self.report({"ERROR"}, _POPULATE_ERROR)
             return {"CANCELLED"}
         self.report({"INFO"}, f"catalog: {count} props")
-        return {"FINISHED"}
-
-
-class MGR_OT_catalog_debug(bpy.types.Operator):
-    bl_idname = "mgr.catalog_debug"
-    bl_label = "Catalog Debug"
-    bl_description = "Print prop-catalog state to the System Console"
-
-    def execute(self, context):
-        from . import catalog
-        scene = context.scene
-        lines = [f"Blender {bpy.app.version_string}",
-                 f"catalog file: {catalog.CATALOG}",
-                 f"catalog exists: {catalog.CATALOG.exists()}"]
-        try:
-            entries = catalog.entries()
-            lines.append(f"catalog entries: {len(entries)}")
-            if entries:
-                lines.append(f"first: {entries[0].get('id')} "
-                             f"{entries[0].get('name')}")
-        except Exception as exc:
-            entries = []
-            lines.append(f"catalog ERROR: {type(exc).__name__}: {exc}")
-        lines.append(f"scene loaded flag: "
-                     f"{getattr(scene, 'mgr_catalog_loaded', 'MISSING')}")
-        items = getattr(scene, "mgr_catalog_items", None)
-        lines.append(f"scene items: {len(items) if items is not None else 'MISSING'}")
-        if items:
-            lines.append(f"first scene item: {items[0].ident} / {items[0].label}")
-        lines.append(f"panel registered: "
-                     f"{hasattr(bpy.types, 'MGR_PT_prop_catalog')}")
-        lines.append(f"thumbs dir: {catalog.THUMBS}")
-        thumbs = list(catalog.THUMBS.glob("*.png"))
-        lines.append(f"thumbnail files: {len(thumbs)}")
-        print("MGR CATALOG DEBUG")
-        for line in lines:
-            print("  " + line)
-        try:
-            path = catalog.CATALOG_DIR / "debug.txt"
-            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        except Exception:
-            pass
-        self.report({"INFO"}, " | ".join(lines))
         return {"FINISHED"}
 
 
@@ -1172,6 +1206,7 @@ class MGR_OT_catalog_rename(bpy.types.Operator):
             entry["name"] = name
             catalog.refresh_search(entry)
             item.search = entry["search"]
+        _invalidate_catalog_index()
         self.report({"INFO"}, f"renamed {item.ident} to {name!r}")
         return {"FINISHED"}
 
@@ -1215,25 +1250,17 @@ class MGR_PT_prop_catalog(bpy.types.Panel):
         row = layout.row(align=True)
         row.prop(scene, "mgr_catalog_query", text="", icon="VIEWZOOM")
         row.operator("mgr.catalog_reload", text="", icon="FILE_REFRESH")
-        row.operator("mgr.catalog_debug", text="", icon="CONSOLE")
         row = layout.row(align=True)
         row.prop(scene, "mgr_catalog_category", text="")
-        row.prop(scene, "mgr_catalog_addable_only", text="Ready")
 
-        terms = _query_terms(scene)
-        matches = sum(1 for item in scene.mgr_catalog_items
-                      if _item_matches(item, terms,
-                                       scene.mgr_catalog_category,
-                                       scene.mgr_catalog_addable_only))
-        layout.label(text=f"{matches} / {len(scene.mgr_catalog_items)} props"
-                          f"  (v{'.'.join(map(str, bl_info['version']))})")
+        _matched, matches = _catalog_match_state(scene)
+        layout.label(text=f"{matches} / {len(scene.mgr_catalog_items)} props")
         layout.template_list("MGR_UL_prop_catalog", "",
                              scene, "mgr_catalog_items",
                              scene, "mgr_catalog_index", rows=9)
 
         item = _selected_catalog_item(scene)
         if item is None:
-            layout.label(text="Search by id, name or tag", icon="QUESTION")
             return
         entry = catalog.entry_by_id(item.ident)
         if entry is None:
@@ -1381,7 +1408,7 @@ class MGR_OT_delete_item(bpy.types.Operator):
 
 
 class MGR_PT_items(bpy.types.Panel):
-    bl_label = "MGR Pickups (ItemInsta)"
+    bl_label = "MGR Pickups"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "MGR"
@@ -1418,7 +1445,6 @@ class MGR_PT_items(bpy.types.Panel):
             box.prop(scene, "mgr_item_alias", text="Alias id")
         room = scene.mgr_item_room
         box.prop(scene, "mgr_item_room", text=f"Room {room} (r{room:03x})")
-        box.label(text="769 = r301, 770 = r302", icon="INFO")
         raw_alias = (scene.mgr_item_alias if scene.mgr_item_preset == "CUSTOM"
                      else scene.mgr_item_preset)
         risky = False
@@ -1448,10 +1474,6 @@ class MGR_PT_items(bpy.types.Panel):
             if selected:
                 layout.label(text=f"{len(selected)} pickup marker(s) selected",
                              icon="INFO")
-        layout.label(text="Pickups are InstaUnits, not LY2 props", icon="INFO")
-        if scene.mgr_item_preset != "CUSTOM":
-            label = items.alias_label(scene.mgr_item_preset)
-            layout.label(text=label, icon="QUESTION")
 
 
 class MGR_PT_panel(bpy.types.Panel):
@@ -1464,29 +1486,21 @@ class MGR_PT_panel(bpy.types.Panel):
         layout = self.layout
         layout.operator("mgr.build_install")
         layout.operator("mgr.check_project")
-        exe = havok_exe()
-        row = layout.row()
-        row.label(text="Havok:", icon="CHECKMARK" if exe.exists() else "ERROR")
-        row.label(text=exe.name if exe.exists() else "not found")
-        layout.label(text="set the path in Addon Preferences", icon="INFO")
         geometry = bpy.data.collections.get("MGR_CustomGeometry")
         if geometry is not None:
             count = len([o for o in geometry.all_objects if o.type == "MESH"])
             layout.label(text=f"{count} custom mesh(es)", icon="MESH_DATA")
         layout.separator()
         layout.operator("mgr.import_all", icon="IMPORT")
-        layout.label(text="reads the installed build", icon="INFO")
-        layout.label(text="existing collections are kept")
         layout.operator("mgr.stamp_material")
         layout.operator("mgr.duplicate_prop")
         layout.operator("mgr.delete_prop")
         layout.separator()
         layout.operator("mgr.add_box")
-        layout.label(text=f"root: {ROOT.name}")
 
 
 CLASSES = (MGR_AddonPreferences, MGR_PropCatalogItem, MGR_UL_prop_catalog,
-           MGR_OT_catalog_reload, MGR_OT_catalog_debug,
+           MGR_OT_catalog_reload,
            MGR_OT_catalog_add, MGR_OT_catalog_rename,
            MGR_OT_stamp_material, MGR_OT_check_project,
            MGR_OT_import_all, MGR_OT_build_install,
@@ -1551,11 +1565,13 @@ def _populate_catalog_job(scene_name=None):
         entries = catalog.entries()
         if not entries:
             scene.mgr_catalog_items.clear()
+            _invalidate_catalog_index()
             scene.mgr_catalog_loaded = False
             _POPULATE_ERROR = "catalog.json has no entries"
             _tag_catalog_redraw()
             return None
         catalog.populate_scene(scene)
+        _invalidate_catalog_index()
         scene.mgr_catalog_loaded = True
         _POPULATE_ERROR = None
         if scene.mgr_catalog_index >= len(scene.mgr_catalog_items):
@@ -1698,8 +1714,6 @@ def register():
     scene.mgr_catalog_category = bpy.props.EnumProperty(
         name="Category", items=CATALOG_CATEGORIES, default="ALL",
         update=_redraw)
-    scene.mgr_catalog_addable_only = bpy.props.BoolProperty(
-        name="Ready only", default=True, update=_redraw)
     scene.mgr_catalog_yaw = bpy.props.FloatProperty(
         name="Yaw", default=0.0, min=-360.0, max=360.0, subtype="ANGLE",
         description="Yaw applied to the new prop (degrees)")
@@ -1734,9 +1748,11 @@ def unregister():
     if _PREVIEWS is not None:
         bpy.utils.previews.remove(_PREVIEWS)
         _PREVIEWS = None
+    _THUMB_ICONS.clear()
+    _invalidate_catalog_index()
     for attr in ("mgr_catalog_items", "mgr_catalog_index",
                  "mgr_catalog_loaded", "mgr_catalog_query",
-                 "mgr_catalog_category", "mgr_catalog_addable_only",
+                 "mgr_catalog_category",
                  "mgr_catalog_yaw", "mgr_catalog_drop_floor",
                  "mgr_item_preset", "mgr_item_alias", "mgr_item_room",
                  "mgr_item_allow_unused"):

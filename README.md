@@ -4,7 +4,7 @@ Top-level home for Blender addon development and the searchable prop catalog.
 This module is consumed by level authoring in `../level-structure/`, but it is
 independent of any single level.
 
-Status: 2026-12-11. Addon v0.3.1. Prop catalog (1322 models) and the
+Status: 2026-12-11. Addon v0.3.4. Prop catalog (1322 models) and the
 add-as-LY2-instance flow are verified in game (`bm0034`, `ba5041`). ItemInsta
 pickups (health/ammo/weapons) now import, add, and export through the phase.
 Build & Install also rebuilds Havok collision from the Blender scene. One
@@ -54,7 +54,6 @@ addon/
     names_user.json        curated / renamed overrides
     thumbs/<id>.png        1167 x 128 px previews
     props/<cat>/<id>.dat|dtt  extracted mesh/texture cache (~1.4 GB)
-    debug.txt              written by mgr.catalog_debug
     panel_error.txt        written on panel/populate errors
   docs/
     PROP-CATALOG.md        user guide: panel, add flow, builds, troubleshooting
@@ -73,14 +72,21 @@ live in `tools/` here.
 
 ## Install / update the addon
 
+Blender loads addons from AppData, not from this repo. Point the AppData
+folder at `mgr_level_editor/` with a junction so edits are live (no sync
+step; a running Blender still needs the addon disabled/enabled or a restart
+to reload code):
+
 ```powershell
-robocopy `
-  'reversing/addon/mgr_level_editor' `
-  "$env:APPDATA\Blender Foundation\Blender\5.3\scripts\addons\mgr_level_editor" `
-  /MIR
+$dst = "$env:APPDATA\Blender Foundation\Blender\5.3\scripts\addons\mgr_level_editor"
+Move-Item $dst "$dst.bak"   # back up any existing copy first
+cmd /c mklink /J "$dst" "D:\Games\Metal Gear Rising - Revengeance\reversing\addon\mgr_level_editor"
 ```
 
-Restart Blender or reload the addon after syncing. The addon resolves the
+To remove the junction later, delete the link only (`cmd /c rmdir "$dst"`),
+never its contents. Fallback for setups without junctions: mirror-sync with
+`robocopy reversing/addon/mgr_level_editor <appdata>/mgr_level_editor /MIR`,
+then restart/reload the addon. The addon resolves the
 catalog at `reversing/addon/catalog/` and the level scene at
 `reversing/level-structure/work/editor/`.
 
@@ -104,7 +110,7 @@ See `docs/PROP-CATALOG.md` for the full workflow and
 
 ## Pickups (ItemInsta)
 
-The **MGR Pickups (ItemInsta)** panel works with the phase's existing pickups
+The **MGR Pickups** panel works with the phase's existing pickups
 as markers under `MGR_Items` (imported by the unified **Import Level**
 button), lets new pickups be placed by item name, and exports
 the edited/new units to `phase_edited/pe01_ItemInsta.bxm`. Build & Install
@@ -203,10 +209,10 @@ python -X utf8 reversing/addon/tests/run_tests.py --list
 - **Blender 5.3** — only for `--blender` / `--all`. Found via `--blender-exe`,
   `$env:BLENDER_EXE`, the default Steam path
   (`E:\SteamLibrary\steamapps\common\Blender\blender.exe`), or `PATH`. The
-  addon must be installed at
+  addon must be present at
   `%APPDATA%\Blender Foundation\Blender\5.3\scripts\addons\mgr_level_editor`
-  (see Install below); the runner warns if the installed copy differs from
-  this source tree. The Blender suite opens `r301_custom_v7.blend` read-only
+  (a junction to `mgr_level_editor/` in this repo; see Install above); the
+  runner warns if a copied install differs from this source tree. The Blender suite opens `r301_custom_v7.blend` read-only
   and uses temp manifests/outputs — it never saves the blend or launches the
   game, so `MGR_ModCopy` is not needed for tests.
 - **`HavokAssetCc.exe` is NOT required for the tests** (see below).

@@ -63,6 +63,13 @@ FALLBACK_ALIASES = {
                 "obj": "it0200"},
     367591894: {"disp": "VRPda", "type_name": "vr", "name": "VR用端末",
                 "obj": "bm0700"},
+    575669821: {"disp": "3D Photograph", "type_name": "collectible",
+                "name": "雑誌", "obj": "it0000"},
+}
+
+# User-facing names that intentionally differ from the game's DispName.
+DISPLAY_OVERRIDES = {
+    575669821: "3D Photograph",  # game DispName: Freepaper
 }
 
 # Short explanations for the common pickups.
@@ -168,11 +175,23 @@ def alias_tag(alias):
     return ""
 
 
+def display_name(alias, entry=None):
+    """User-facing item name, honoring curated display overrides."""
+    try:
+        alias = int(alias)
+    except (TypeError, ValueError):
+        return f"Item {alias}"
+    if alias in DISPLAY_OVERRIDES:
+        return DISPLAY_OVERRIDES[alias]
+    entry = entry if entry is not None else alias_entry(alias)
+    return (entry or {}).get("disp") or f"Item {alias}"
+
+
 def alias_label(alias):
     entry = alias_entry(alias)
     if entry is None:
         return f"Item {alias}"
-    label = entry.get("disp") or f"Item {alias}"
+    label = display_name(alias, entry)
     note = NOTES.get(int(alias))
     if note:
         label = f"{label} — {note}"
@@ -183,9 +202,8 @@ def alias_label(alias):
 
 
 def alias_slug(alias):
-    entry = alias_entry(alias)
-    text = entry.get("disp") if entry else f"Item{alias}"
-    slug = "".join(ch for ch in str(text) if ch.isalnum() or ch in "_-")
+    slug = "".join(ch for ch in display_name(alias)
+                   if ch.isalnum() or ch in "_-")
     return slug or f"Item{alias}"
 
 
@@ -197,7 +215,7 @@ def presets():
     out = []
     used = set()
     for alias, entry in aliases().items():
-        label = entry.get("disp") or f"Item {alias}"
+        label = display_name(alias, entry)
         note = NOTES.get(alias)
         if note:
             label = f"{label} — {note}"

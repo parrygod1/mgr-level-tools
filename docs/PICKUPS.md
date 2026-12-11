@@ -70,7 +70,7 @@ Base-used (safe in the VR phase):
 ```text
 LifePack, EnergyPack, RPG, Stinger, Grenade, SmokeGranade,
 ChaffGranade, EMPGranade, InfoChip(S/M/L), HddDrive, VRPda,
-Freepaper, Dambole, DrumCan, LifeExtension
+3D Photograph, Dambole, DrumCan, LifeExtension
 ```
 
 Unused:
@@ -112,7 +112,7 @@ python -X utf8 reversing/addon/tools/build_item_aliases.py
 
 ## Panel workflow
 
-3D View -> Sidebar -> MGR -> **MGR Pickups (ItemInsta)**.
+3D View -> Sidebar -> MGR -> **MGR Pickups**.
 
 1. **Import Level** (`mgr.import_all`) reads the installed phase's
    `pe01_ItemInsta.bxm` (`data001.cpk` -> `phe/pe01.dat`) and creates one marker

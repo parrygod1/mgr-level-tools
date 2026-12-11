@@ -33,20 +33,20 @@ def main():
         return {"id": "x", "category": cat, "addable": addable,
                 "name": "X", "search": search}
 
-    assert catalog._matches(ent("ba"), [], "stage", True)
-    assert catalog._matches(ent("bm"), [], "stage", True)
-    assert not catalog._matches(ent("wp"), [], "stage", True)
-    assert catalog._matches(ent("em"), [], "char", True)
-    assert catalog._matches(ent("pl"), [], "char", True)
-    assert catalog._matches(ent("wp"), [], "weapon", True)
-    assert catalog._matches(ent("it"), [], "other", True)
-    assert not catalog._matches(ent("et"), [], "weapon", True)
-    assert catalog._matches(ent("ba"), [], "ALL", True)
-    assert catalog._matches(ent("ba"), [], "ba", True)
-    assert not catalog._matches(ent("ba"), [], "bm", True)
-    assert not catalog._matches(ent("ba", addable=False), [], "ALL", True)
-    assert catalog._matches(ent("ba", search="hello world"), ["hello"], "ALL", True)
-    assert not catalog._matches(ent("ba", search="hello world"), ["bye"], "ALL", True)
+    assert catalog._matches(ent("ba"), [], "stage")
+    assert catalog._matches(ent("bm"), [], "stage")
+    assert not catalog._matches(ent("wp"), [], "stage")
+    assert catalog._matches(ent("em"), [], "char")
+    assert catalog._matches(ent("pl"), [], "char")
+    assert catalog._matches(ent("wp"), [], "weapon")
+    assert catalog._matches(ent("it"), [], "other")
+    assert not catalog._matches(ent("et"), [], "weapon")
+    assert catalog._matches(ent("ba"), [], "ALL")
+    assert catalog._matches(ent("ba"), [], "ba")
+    assert not catalog._matches(ent("ba"), [], "bm")
+    assert not catalog._matches(ent("ba", addable=False), [], "ALL")
+    assert catalog._matches(ent("ba", search="hello world"), ["hello"], "ALL")
+    assert not catalog._matches(ent("ba", search="hello world"), ["bye"], "ALL")
 
     # load_catalog: user-name overrides apply, missing file -> None
     with tempfile.TemporaryDirectory(prefix="mgr_catalog_test_") as td:
@@ -79,6 +79,14 @@ def main():
     assert catalog.entry_by_id("nope_nope") is None
     counts = catalog.template_counts()
     assert counts and all(v >= 0 for v in counts.values())
+    visible = catalog.query_entries()
+    assert len(visible) == 1167, len(visible)
+    assert all(e.get("addable") for e in visible)
+    assert catalog.entry_by_id("ba0011")["addable"] is False
+    assert all(e["id"] != "ba0011"
+               for e in catalog.query_entries("ba0011"))
+    stage = catalog.query_entries(category="stage")
+    assert stage and all(e["category"] in ("ba", "bh", "bm") for e in stage)
 
     # save_name round-trip against a temp names file
     with tempfile.TemporaryDirectory(prefix="mgr_catalog_names_") as td:

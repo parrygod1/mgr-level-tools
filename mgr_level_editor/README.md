@@ -1,4 +1,4 @@
-# MGR Level Editor (Blender 5.3 addon, v0.3.1)
+# MGR Level Editor (Blender 5.3 addon, v0.3.4)
 
 Standalone level authoring addon. No MGR2Blender2MGR code is used.
 
@@ -23,7 +23,7 @@ Standalone level authoring addon. No MGR2Blender2MGR code is used.
 - `mgr.export_wmb` — mesh vertices to WMB patch JSON (uses `mgr_indices`).
 - `mgr.export_ly2` — patches LY2 instance transforms from `MGR_Props`.
 - `mgr.catalog_add` — add a catalog model as a new LY2 instance at the cursor.
-- `mgr.catalog_reload` / `mgr.catalog_debug` — reload catalog data / write debug.txt.
+- `mgr.catalog_reload` — reload catalog data.
 - `mgr.catalog_rename` — save a searchable display name.
 - `mgr.add_item` / `mgr.export_items` — ItemInsta pickup markers and phase
   authoring (imported by `mgr.import_all`).
@@ -97,8 +97,7 @@ renderer to redo all thumbnails.
 - Catalog population must not run inside `Panel.draw()` (Blender forbids writing
   Scene ID data there). It runs from a timer / `load_post` / the reload
   operator; the panel only reads.
-- `mgr.catalog_debug` writes `reversing/addon/catalog/debug.txt`. Panel/populate
-  errors write `reversing/addon/catalog/panel_error.txt`.
+- Panel/populate errors write `reversing/addon/catalog/panel_error.txt`.
 - Build & Install skips `blender_export_wmb.py` when the scene has no `WMB`
   collection; prop placement does not need room-vertex edits.
 - The previous CPK is in `patch/rolling-backup/data001.cpk.before`.

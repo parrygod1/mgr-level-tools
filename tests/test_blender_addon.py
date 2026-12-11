@@ -8,6 +8,7 @@ manifest + temp outputs, and exercises operators/panels/preview builders.
 Exits nonzero (traceback) on the first failed assertion.
 """
 import hashlib
+import inspect
 import json
 import shutil
 import subprocess
@@ -114,11 +115,67 @@ def main():
         check(addon.havok_exe().exists(), f"default havok exe: {addon.havok_exe()}")
 
         # --- panels: one import button, no manual export/fixup buttons -----
-        main_ops = draw_panel(addon.MGR_PT_panel).ops
+        main_layout = draw_panel(addon.MGR_PT_panel)
+        main_ops = main_layout.ops
         check(main_ops == ["mgr.build_install", "mgr.check_project",
                            "mgr.import_all", "mgr.stamp_material",
                            "mgr.duplicate_prop", "mgr.delete_prop",
                            "mgr.add_box"], main_ops)
+        for gone_label in ("Havok:", "not found", "set the path in Addon Preferences",
+                           "reads the installed build", "existing collections are kept"):
+            check(gone_label not in main_layout.labels,
+                  f"{gone_label!r} still in main panel: {main_layout.labels}")
+        check(not any(label.startswith("root:") for label in main_layout.labels),
+              main_layout.labels)
+        check(not hasattr(addon, "MGR_OT_catalog_debug"),
+              "catalog debug operator still registered in module")
+        catalog_source = inspect.getsource(addon.MGR_PT_prop_catalog._draw_body)
+        check("mgr.catalog_debug" not in catalog_source, "catalog debug button remains")
+        check("Search by id, name or tag" not in catalog_source,
+              "catalog search hint remains")
+        check("bl_info['version']" not in catalog_source,
+              "addon version still shown in prop counter")
+        check("mgr_catalog_addable_only" not in catalog_source,
+              "Ready toggle still drawn in catalog panel")
+        check(not hasattr(bpy.types.Scene, "mgr_catalog_addable_only"),
+              "Ready scene property still registered")
+        check(addon.MGR_PT_items.bl_label == "MGR Pickups",
+              addon.MGR_PT_items.bl_label)
+
+        # catalog filtering: unplaceable rows always hidden; cached state
+        fake_items = [
+            types.SimpleNamespace(ident="ba0001", label="Bridge",
+                                  category="ba", search="ba0001 bridge stage",
+                                  addable=False),
+            types.SimpleNamespace(ident="bm0002", label="Bridge Two",
+                                  category="bm", search="bm0002 bridge stage",
+                                  addable=True),
+            types.SimpleNamespace(ident="wp0003", label="Gun",
+                                  category="wp", search="wp0003 gun weapon",
+                                  addable=True),
+        ]
+        fake_scene = types.SimpleNamespace(
+            name="FakeCatalogScene", mgr_catalog_items=fake_items,
+            mgr_catalog_query="bridge", mgr_catalog_category="ALL",
+            mgr_catalog_index=1)
+        addon._invalidate_catalog_index()
+        matched, match_count = addon._catalog_match_state(fake_scene)
+        check(matched == [False, True, False] and match_count == 1,
+              (matched, match_count))
+        check([addon._item_matches(it, addon._query_terms(fake_scene), "ALL")
+               for it in fake_items] == matched, "match state diverges from _item_matches")
+        cached_matched, _cached_count = addon._catalog_match_state(fake_scene)
+        check(cached_matched is matched, "catalog match state not cached")
+        check(addon._selected_catalog_item(fake_scene) is fake_items[1],
+              "selected catalog item")
+        fake_scene.mgr_catalog_index = 0
+        check(addon._selected_catalog_item(fake_scene) is None,
+              "unplaceable item must not be selectable")
+        check(addon._thumbnail_icon(
+            types.SimpleNamespace(ident="nope_thumb_cache")) == 0,
+            "missing thumbnail icon")
+        check(addon._THUMB_ICONS.get("prop_nope_thumb_cache") == 0,
+              "missing thumbnail not cached")
         for gone in ("mgr.export_ly2", "mgr.export_phase", "mgr.export_collision",
                      "mgr.export_wmb", "mgr.export_items", "mgr.export_new_mesh",
                      "mgr.import_room", "mgr.import_props", "mgr.import_phase",
@@ -130,6 +187,8 @@ def main():
         item_layout = draw_panel(addon.MGR_PT_items, body=True)
         check(item_layout.ops == ["mgr.add_item", "mgr.delete_item"],
               item_layout.ops)
+        check("769 = r301, 770 = r302" not in item_layout.labels,
+              item_layout.labels)
 
         # stale items submodule (no marker_for) must not crash the panel
         saved_marker_for = items.marker_for

@@ -65,6 +65,11 @@ TYPE_NAMES = {
     18: "dlc-pass",
 }
 
+# Curated display names that intentionally differ from the game's DispName.
+DISPLAY_OVERRIDES = {
+    575669821: "3D Photograph",  # game DispName: Freepaper
+}
+
 # Common pickups first; the rest follow by type/id.
 PRIORITY = [
     598144365,  # LifePack (health)
@@ -121,7 +126,8 @@ def items_in_core(path: Path):
                 "alias": alias,
                 "alias_hex": f"{alias:08x}",
                 "id": int(fields.get("Id", 0) or 0),
-                "disp": fields.get("DispName", "").strip(),
+                "disp": DISPLAY_OVERRIDES.get(
+                    alias, fields.get("DispName", "").strip()),
                 "name": fields.get("Name", "").strip(),
                 "type": int(fields.get("Type", -1) or -1),
                 "type_name": TYPE_NAMES.get(int(fields.get("Type", -1) or -1), "other"),

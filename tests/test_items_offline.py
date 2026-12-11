@@ -41,9 +41,13 @@ def main():
     knife = items.alias_label(357255851)
     assert "[DLC-only]" in knife, knife
     assert items.alias_label(424242424) == "Item 424242424"
+    assert items.display_name(575669821) == "3D Photograph"
+    assert items.alias_label(575669821).startswith("3D Photograph")
+    assert "Freepaper" not in items.alias_label(575669821)
 
     # slugs are Blender-object safe
     assert items.alias_slug(506665947) == "InfoChipM"
+    assert items.alias_slug(575669821) == "3DPhotograph"
     assert items.alias_slug(424242424) == "Item424242424"
 
     # presets: 31 items + CUSTOM, risky entries tagged, labels unique
@@ -55,6 +59,8 @@ def main():
     by_id = {p[0]: p for p in presets}
     assert "[UNUSED]" in by_id["747163277"][1]
     assert "[DLC-only]" in by_id["357255851"][1]
+    assert by_id["575669821"][1].startswith("3D Photograph")
+    assert "Freepaper" not in by_id["575669821"][1]
     assert "UNUSED" not in by_id["598144365"][1]
 
     # coordinate conversion is an involution, _num normalizes -0

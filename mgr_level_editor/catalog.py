@@ -31,7 +31,7 @@ PROPS_DIR = CATALOG_DIR / "props"
 GAME_DIR = Path("D:/Games/MGR_ModCopy")
 LY2_TEMPLATE = WORK / "rooms/clean_r301/r301.ly2"
 
-_cache = {"mtime": None, "data": None}
+_cache = {"mtime": None, "data": None, "by_id": {}, "search_groups": None}
 
 
 def _norm(value):
@@ -60,12 +60,74 @@ def _search_text(entry):
 
 def refresh_search(entry):
     entry["search"] = _search_text(entry)
+    _cache["search_groups"] = None  # rebuilt lazily by query_entries()
     return entry
+
+
+def _rebuild_indexes(data):
+    """Plain-Python lookup/search indexes over the loaded catalog data."""
+    by_id = {}
+    rows = []
+    for entry in data.get("entries", []):
+        ident = str(entry.get("id", "")).lower()
+        if ident:
+            by_id[ident] = entry
+        if entry.get("addable"):
+            text = entry.get("search") or (
+                f"{entry.get('id', '')} {entry.get('name', '')}").lower()
+            rows.append((entry, str(entry.get("category", "")), text))
+    groups = {
+        "ALL": rows,
+        "stage": [r for r in rows if r[1] in ("ba", "bh", "bm")],
+        "char": [r for r in rows if r[1] in ("em", "pl")],
+        "weapon": [r for r in rows if r[1] == "wp"],
+        "other": [r for r in rows if r[1] in ("it", "et")],
+    }
+    for cat in {r[1] for r in rows}:
+        groups.setdefault(cat, [r for r in rows if r[1] == cat])
+    _cache["by_id"] = by_id
+    _cache["search_groups"] = groups
+
+
+def _index_groups():
+    if _cache.get("search_groups") is not None:
+        return _cache["search_groups"]
+    data = load_catalog()
+    if data is None:
+        return {"ALL": []}
+    if _cache.get("search_groups") is None or _cache.get("data") is not data:
+        _rebuild_indexes(data)
+    return _cache["search_groups"]
+
+
+def _matches(entry, terms, category):
+    """Single-entry predicate matching query_entries() semantics."""
+    if not entry.get("addable"):
+        return False
+    cat = entry.get("category", "")
+    if category == "stage":
+        if cat not in ("ba", "bh", "bm"):
+            return False
+    elif category == "char":
+        if cat not in ("em", "pl"):
+            return False
+    elif category == "weapon":
+        if cat != "wp":
+            return False
+    elif category == "other":
+        if cat not in ("it", "et"):
+            return False
+    elif category and category != "ALL" and cat != category:
+        return False
+    text = entry.get("search") or (
+        f"{entry.get('id', '')} {entry.get('name', '')}").lower()
+    return all(term in text for term in terms)
 
 
 def load_catalog(path=CATALOG, force=False):
     path = Path(path)
     if not path.exists():
+        _cache.update(mtime=None, data=None, by_id={}, search_groups=None)
         return None
     mtime = path.stat().st_mtime_ns
     if not force and _cache["mtime"] == mtime:
@@ -83,6 +145,7 @@ def load_catalog(path=CATALOG, force=False):
                 entry["name"] = str(name)
                 entry["search"] = _search_text(entry)
     _cache.update(mtime=mtime, data=data)
+    _rebuild_indexes(data)
     return data
 
 
@@ -106,41 +169,22 @@ def template_counts():
     return {g["name"].lower(): len(g["instances"]) for g in parsed["groups"]}
 
 
-def _matches(entry, terms, category, addable_only):
-    if addable_only and not entry.get("addable"):
-        return False
-    cat = entry.get("category", "")
-    if category == "stage":
-        if cat not in ("ba", "bh", "bm"):
-            return False
-    elif category == "char":
-        if cat not in ("em", "pl"):
-            return False
-    elif category == "weapon":
-        if cat != "wp":
-            return False
-    elif category == "other":
-        if cat not in ("it", "et"):
-            return False
-    elif category and category != "ALL" and cat != category:
-        return False
-    text = entry.get("search") or (
-        f"{entry.get('id','')} {entry.get('name','')}").lower()
-    return all(term in text for term in terms)
-
-
-def query_entries(text="", category="ALL", addable_only=True):
+def query_entries(text="", category="ALL"):
+    """Placeable entries matching the search text/category (indexed)."""
     terms = [t for t in text.lower().replace("_", " ").split() if t]
-    return [e for e in entries()
-            if _matches(e, terms, category, addable_only)]
+    # Longest terms first: they fail fastest, so most rows short-circuit.
+    ordered = sorted(set(terms), key=len, reverse=True)
+    rows = _index_groups().get(category, ())
+    return [entry for entry, _cat, search in rows
+            if all(term in search for term in ordered)]
 
 
 def entry_by_id(ident):
-    key = str(ident).lower()
-    for entry in entries():
-        if entry.get("id", "").lower() == key:
-            return entry
-    return None
+    # Hot path in panel draws: use the indexed cache without statting the
+    # catalog file on every redraw (reload/populate still force a refresh).
+    if _cache.get("data") is None:
+        load_catalog()
+    return _cache.get("by_id", {}).get(str(ident).lower())
 
 
 def _catalog_item_values(entry):

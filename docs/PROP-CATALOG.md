@@ -41,7 +41,7 @@ The catalog currently has:
 ```text
 1322 models
 1167 renderable (static WMB mesh)
- 155 animations/empty/no-WMB rows (hidden by "Ready only")
+ 155 animations/empty/no-WMB rows (always hidden: cannot be placed)
  192 rows still use an auto id name; most are unused/unknown entries
 ```
 
@@ -118,8 +118,7 @@ the UIList; the selected entry is shown larger with
 - **`KeyError: key "WMB" not found` during Build & Install** — the scene has no
   WMB vertex-edit collection. `blender_export_wmb.py` now skips it and the
   build continues with LY2/phase export.
-- **Panel diagnostics** — `mgr.catalog_debug` writes
-  `reversing/addon/catalog/debug.txt`; panel/populate errors write
+- **Panel diagnostics** — panel/populate errors write
   `reversing/addon/catalog/panel_error.txt`.
 - **Rebuild catalog** — rerun the two commands below. Existing thumbnails are
   skipped; use `--force` to re-render all.
@@ -134,7 +133,6 @@ reversing/addon/catalog/catalog.json   catalog (source of truth for the UI)
 reversing/addon/catalog/names_seed.json
 reversing/addon/catalog/names_user.json
 reversing/addon/catalog/thumbs/*.png   128 px previews (1167 files, 25 MB)
-reversing/addon/catalog/debug.txt      written by mgr.catalog_debug
 reversing/addon/catalog/panel_error.txt written on panel/populate errors
 reversing/addon/mgr_level_editor/catalog.py
 reversing/addon/mgr_level_editor/__init__.py  (UIList, panel, operators; v0.2.4)

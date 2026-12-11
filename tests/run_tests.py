@@ -8,8 +8,9 @@ script in the addon, these tests, and the level tools. --blender additionally
 runs the headless Blender operator/panel test (no Havok exe required; the
 compiler is faked). --all is both.
 
-The Blender test exercises the *installed* addon copy, so sync it first if you
-just edited the source (the runner warns when the installed __init__ differs).
+The Blender test exercises the *installed* addon copy (normally a junction to
+this source tree, so it always matches; the runner warns when a copied
+install has drifted from the source).
 """
 import argparse
 import hashlib
@@ -78,9 +79,9 @@ def check_installed_sync():
         src = ADDON_PKG / name
         dst = installed / name
         if dst.exists() and sha(src) != sha(dst):
-            print(f"WARN: installed {name} differs from source; sync before "
-                  "the Blender test (robocopy addon/mgr_level_editor) "
-                  "or expect stale results")
+            print(f"WARN: installed {name} differs from source; junction the "
+                  "AppData folder to the repo or robocopy-sync before the "
+                  "Blender test, or expect stale results")
             return
     print("installed addon matches source")
 
