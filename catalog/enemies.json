@@ -1,0 +1,746 @@
+{
+ "schema": 1,
+ "generated": "2026-12-12T08:03:12Z",
+ "sources": {
+  "files": 91,
+  "unique": 75,
+  "failures": 1
+ },
+ "counts": {
+  "entries": 49,
+  "ids": 57
+ },
+ "entries": [
+  {
+   "id": 131136,
+   "hex": "0x20040",
+   "model": "em0040",
+   "name": "Dwarf Gekko",
+   "category": "infantry",
+   "usage": 428,
+   "settypes": [
+    0,
+    3,
+    5,
+    14,
+    15,
+    16,
+    17,
+    18
+   ],
+   "default_settype": 3,
+   "thumb": "reversing/addon/catalog/thumbs/em0040.png"
+  },
+  {
+   "id": 131392,
+   "hex": "0x20140",
+   "model": "em0140",
+   "name": "Green Cyborg",
+   "category": "infantry",
+   "usage": 225,
+   "settypes": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    6,
+    7,
+    8,
+    12,
+    14,
+    15,
+    17,
+    19
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em0140.png"
+  },
+  {
+   "id": 131396,
+   "hex": "0x20144",
+   "model": "em0144",
+   "name": "Desperado Cyborg",
+   "category": "infantry",
+   "usage": 136,
+   "settypes": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    6,
+    7,
+    8,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em0144.png"
+  },
+  {
+   "id": 131360,
+   "hex": "0x20120",
+   "model": "em0120",
+   "name": "Slider",
+   "category": "vehicle",
+   "usage": 69,
+   "settypes": [
+    0,
+    1,
+    3,
+    4,
+    6
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0120.png"
+  },
+  {
+   "id": 131424,
+   "hex": "0x20160",
+   "model": "em0160",
+   "name": "Cyborg Cop",
+   "category": "infantry",
+   "usage": 59,
+   "settypes": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    6,
+    7,
+    8,
+    14,
+    15
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0160.png"
+  },
+  {
+   "id": 131394,
+   "hex": "0x20142",
+   "model": "em0142",
+   "name": "Tan Cyborg",
+   "category": "infantry",
+   "usage": 57,
+   "settypes": [
+    0,
+    1,
+    2,
+    7,
+    12,
+    13,
+    17
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0142.png"
+  },
+  {
+   "id": 131410,
+   "hex": "0x20152",
+   "model": "em0152",
+   "name": "Desperado Custom/Armored Cyborg",
+   "category": "infantry",
+   "usage": 47,
+   "settypes": [
+    0,
+    2,
+    4,
+    7,
+    15
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0152.png"
+  },
+  {
+   "id": 135184,
+   "hex": "0x21010",
+   "model": "em1010",
+   "name": "Gun Camera",
+   "category": "gimmick",
+   "usage": 41,
+   "settypes": [
+    0,
+    2
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em1010.png"
+  },
+  {
+   "id": 131408,
+   "hex": "0x20150",
+   "model": "em0150",
+   "name": "Urban Custom/Armored Cyborg",
+   "category": "infantry",
+   "usage": 37,
+   "settypes": [
+    0,
+    4,
+    7,
+    15
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0150.png"
+  },
+  {
+   "id": 131184,
+   "hex": "0x20070",
+   "model": "em0070",
+   "name": "Mastiff",
+   "category": "infantry",
+   "usage": 35,
+   "settypes": [
+    0,
+    2,
+    3
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0070.png"
+  },
+  {
+   "id": 131088,
+   "hex": "0x20010",
+   "model": "em0010",
+   "name": "Sentinel soldier (unused)",
+   "category": "npc",
+   "usage": 30,
+   "settypes": [
+    0,
+    6,
+    8
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0010.png"
+  },
+  {
+   "id": 131440,
+   "hex": "0x20170",
+   "model": "em0170",
+   "name": "Heavy/Berserker Cyborg",
+   "category": "infantry",
+   "usage": 30,
+   "settypes": [
+    0,
+    7
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0170.png"
+  },
+  {
+   "id": 131120,
+   "hex": "0x20030",
+   "model": "em0030",
+   "name": "Green Gekko",
+   "category": "infantry",
+   "usage": 27,
+   "settypes": [
+    0,
+    1
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0030.png"
+  },
+  {
+   "id": 131185,
+   "hex": "0x20071",
+   "model": "em0071",
+   "name": "Desperado Mastiff",
+   "category": "infantry",
+   "usage": 25,
+   "settypes": [
+    0,
+    3
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0071.png"
+  },
+  {
+   "id": 131616,
+   "hex": "0x20220",
+   "model": "em0220",
+   "name": "Fenrir/LQ-84i (boss)",
+   "category": "boss",
+   "usage": 23,
+   "settypes": [
+    0,
+    1
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em0220.png"
+  },
+  {
+   "id": 131168,
+   "hex": "0x20060",
+   "model": "em0060",
+   "name": "Raptor",
+   "category": "infantry",
+   "usage": 20,
+   "settypes": [
+    0,
+    1
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0060.png"
+  },
+  {
+   "id": 131361,
+   "hex": "0x20121",
+   "model": "em0121",
+   "name": "Slider (background model)",
+   "category": "gimmick",
+   "usage": 19,
+   "settypes": [
+    0,
+    2
+   ],
+   "default_settype": 2,
+   "thumb": "reversing/addon/catalog/thumbs/em0121.png"
+  },
+  {
+   "id": 131328,
+   "hex": "0x20100",
+   "model": "em0100",
+   "name": "Water Strider",
+   "category": "vehicle",
+   "usage": 18,
+   "settypes": [
+    0,
+    1
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em0100.png"
+  },
+  {
+   "id": 131125,
+   "hex": "0x20035",
+   "model": "em0035",
+   "name": "Desperado Gekko",
+   "category": "infantry",
+   "usage": 15,
+   "settypes": [
+    0,
+    1
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0035.png"
+  },
+  {
+   "id": 135200,
+   "hex": "0x21020",
+   "model": "em1020",
+   "name": "Cuttable VR Cube",
+   "category": "gimmick",
+   "usage": 12,
+   "settypes": [
+    0
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em1020.png"
+  },
+  {
+   "id": 131472,
+   "hex": "0x20190",
+   "model": "em0190",
+   "name": "Hammerhead",
+   "category": "vehicle",
+   "usage": 11,
+   "settypes": [
+    0,
+    1,
+    5
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0190.png"
+  },
+  {
+   "id": 131200,
+   "hex": "0x20080",
+   "model": "em0080",
+   "name": "Desperado GRAD",
+   "category": "vehicle",
+   "usage": 10,
+   "settypes": [
+    0,
+    1,
+    8
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0080.png"
+  },
+  {
+   "id": 131201,
+   "hex": "0x20081",
+   "model": "em0081",
+   "name": "Normal GRAD",
+   "category": "vehicle",
+   "usage": 9,
+   "settypes": [
+    0,
+    6,
+    7,
+    8
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0081.png"
+  },
+  {
+   "id": 131123,
+   "hex": "0x20033",
+   "model": "em0033",
+   "name": "Urban Gekko",
+   "category": "infantry",
+   "usage": 7,
+   "settypes": [
+    1
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em0033.png"
+  },
+  {
+   "id": 131617,
+   "hex": "0x20221",
+   "model": "em0221",
+   "name": "Maverick Blade Wolf",
+   "category": "boss",
+   "usage": 6,
+   "settypes": [
+    1,
+    2,
+    3
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em0221.png"
+  },
+  {
+   "id": 131104,
+   "hex": "0x20020",
+   "model": "em0020",
+   "name": "Jetstream Sam (boss)",
+   "category": "boss",
+   "usage": 5,
+   "settypes": [
+    0
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0020.png"
+  },
+  {
+   "id": 132608,
+   "hex": "0x20600",
+   "model": "em0600",
+   "name": "Metal Gear EXCELSUS",
+   "category": "boss",
+   "usage": 5,
+   "settypes": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0600.png"
+  },
+  {
+   "id": 131119,
+   "hex": "0x2002F",
+   "model": "em002f",
+   "name": "Jetstream Sam (non-hostile)",
+   "category": "npc",
+   "usage": 4,
+   "settypes": [
+    0,
+    1,
+    2
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em002f.png"
+  },
+  {
+   "id": 131217,
+   "hex": "0x20091",
+   "model": "em0091",
+   "name": "Unmanned Guard Tower (player)",
+   "category": "vehicle",
+   "usage": 4,
+   "settypes": [
+    0
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0091.png"
+  },
+  {
+   "id": 131344,
+   "hex": "0x20110",
+   "model": "em0110",
+   "name": "Mistral (boss)",
+   "category": "boss",
+   "usage": 4,
+   "settypes": [
+    0,
+    1
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0110.png"
+  },
+  {
+   "id": 131458,
+   "hex": "0x20182",
+   "model": "em0182",
+   "name": "APC (blue, camouflaged)",
+   "category": "vehicle",
+   "usage": 4,
+   "settypes": [
+    0
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0182.png"
+  },
+  {
+   "id": 131488,
+   "hex": "0x201A0",
+   "model": "em01a0",
+   "name": "Monsoon",
+   "category": "boss",
+   "usage": 4,
+   "settypes": [
+    0,
+    1,
+    2
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em01a0.png"
+  },
+  {
+   "id": 131856,
+   "hex": "0x20310",
+   "model": "em0310",
+   "name": "Sundowner (boss)",
+   "category": "boss",
+   "usage": 3,
+   "settypes": [
+    0,
+    1
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0310.png"
+  },
+  {
+   "id": 184320,
+   "hex": "0x2D000",
+   "model": "emd000",
+   "name": "Dummy model",
+   "category": "gimmick",
+   "usage": 3,
+   "settypes": [
+    0,
+    2
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/emd000.png"
+  },
+  {
+   "id": 131402,
+   "hex": "0x2014A",
+   "model": "em014a",
+   "name": "Green Cyborg (static background model)",
+   "category": "gimmick",
+   "usage": 2,
+   "settypes": [
+    1
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em014a.png"
+  },
+  {
+   "id": 131457,
+   "hex": "0x20181",
+   "model": "em0181",
+   "name": "APC (brown again)",
+   "category": "vehicle",
+   "usage": 2,
+   "settypes": [
+    0
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0181.png"
+  },
+  {
+   "id": 131584,
+   "hex": "0x20200",
+   "model": "em0200",
+   "name": "Metal Gear RAY (phase 1)",
+   "category": "boss",
+   "usage": 2,
+   "settypes": [
+    0,
+    4
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0200.png"
+  },
+  {
+   "id": 131867,
+   "hex": "0x2031B",
+   "model": "em031b",
+   "name": "Sundowner (R-00 chase)",
+   "category": "boss",
+   "usage": 2,
+   "settypes": [
+    0,
+    1
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em031b.png"
+  },
+  {
+   "id": 132864,
+   "hex": "0x20700",
+   "model": "em0700",
+   "name": "Senator Armstrong (phase 1/2)",
+   "category": "boss",
+   "usage": 2,
+   "settypes": [
+    0,
+    1
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0700.png"
+  },
+  {
+   "id": 131114,
+   "hex": "0x2002A",
+   "model": "em002a",
+   "name": "Jetstream Sam body (hologram)",
+   "category": "gimmick",
+   "usage": 1,
+   "settypes": [
+    0
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em002a.png"
+  },
+  {
+   "id": 131232,
+   "hex": "0x200A0",
+   "model": "em00a0",
+   "name": "Desperado Tiltrotor",
+   "category": "vehicle",
+   "usage": 1,
+   "settypes": [
+    1
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em00a0.png"
+  },
+  {
+   "id": 131233,
+   "hex": "0x200A1",
+   "model": "em00a1",
+   "name": "Tiltrotor shadow",
+   "category": "gimmick",
+   "usage": 1,
+   "settypes": [
+    1
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em00a1.png"
+  },
+  {
+   "id": 131356,
+   "hex": "0x2011C",
+   "model": "em011c",
+   "name": "Mistral in a coat (R-01)",
+   "category": "boss",
+   "usage": 1,
+   "settypes": [
+    1
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em011c.png"
+  },
+  {
+   "id": 131456,
+   "hex": "0x20180",
+   "model": "em0180",
+   "name": "APC (brown)",
+   "category": "vehicle",
+   "usage": 1,
+   "settypes": [
+    0
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em0180.png"
+  },
+  {
+   "id": 131594,
+   "hex": "0x2020A",
+   "model": "em020a",
+   "name": "Metal Gear RAY (phase 2)",
+   "category": "boss",
+   "usage": 1,
+   "settypes": [
+    0
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em020a.png"
+  },
+  {
+   "id": 131595,
+   "hex": "0x2020B",
+   "model": "em020b",
+   "name": "Metal Gear RAY (phase 3)",
+   "category": "boss",
+   "usage": 1,
+   "settypes": [
+    0
+   ],
+   "default_settype": 0,
+   "thumb": "reversing/addon/catalog/thumbs/em020b.png"
+  },
+  {
+   "id": 131858,
+   "hex": "0x20312",
+   "model": "em0312",
+   "name": "Sundowner in a coat (R-04)",
+   "category": "boss",
+   "usage": 1,
+   "settypes": [
+    2
+   ],
+   "default_settype": 2,
+   "thumb": "reversing/addon/catalog/thumbs/em0312.png"
+  },
+  {
+   "id": 132096,
+   "hex": "0x20400",
+   "model": "em0400",
+   "name": "Desk Clerk (R-04)",
+   "category": "npc",
+   "usage": 1,
+   "settypes": [
+    1
+   ],
+   "default_settype": 1,
+   "thumb": "reversing/addon/catalog/thumbs/em0400.png"
+  },
+  {
+   "id": 132874,
+   "hex": "0x2070A",
+   "model": "em070a",
+   "name": "Senator Armstrong (phase 3)",
+   "category": "boss",
+   "usage": 1,
+   "settypes": [
+    2
+   ],
+   "default_settype": 2,
+   "thumb": "reversing/addon/catalog/thumbs/em070a.png"
+  }
+ ]
+}

@@ -81,3 +81,12 @@ exported — phase export reads only positions/yaw, as before.
 `cutkeys_ghidra.txt`, `cut_catalog_scan.json` (1322-model scan),
 `probe_cut_catalog_scan.py`; EXE dumps in
 `level-structure/ghidra/enemy-unit-deep.txt`.
+
+## Spawn panel (2026-12-12)
+
+`MGR Enemies` adds new `SetInfo` records; see `docs/ENEMIES.md`. The Id class
+test is the whole `0x2xxxx` block (`(Id & 0xF0000) == 0x20000`), which also
+covers `0x21010 -> em1010` and `0x2D000 -> emd000`. Export rebuilds from the
+pristine `work/phase_current/pe01.dat` plus the blend markers, so add/delete is
+idempotent; the three custom `GROUP_00` positions are carried by the markers.
+

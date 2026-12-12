@@ -27,6 +27,7 @@ from _test_support import ADDON_DIR, ADDON_PKG, GAME_ROOT, LEVEL, TOOLS  # noqa:
 OFFLINE = [
     "test_project_manifest.py",
     "test_items_offline.py",
+    "test_enemies_offline.py",
     "test_catalog_offline.py",
     "test_game_source.py",
     "test_phase_bxm.py",

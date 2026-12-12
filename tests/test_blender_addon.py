@@ -64,6 +64,18 @@ class FakeLayout:
     def box(self):
         return self
 
+    def column(self):
+        return self
+
+    def split(self, factor=0.5):
+        return self
+
+    def template_list(self, *a, **k):
+        pass
+
+    def template_icon(self, *a, **k):
+        pass
+
 
 class StubPanel:
     pass
@@ -312,6 +324,67 @@ def main():
         check(info["count"] == live, (info, live))
         tree = addon.bxm.build_tree(addon.bxm.parse(out_bxm.read_bytes()))
         check(len(items.units(tree)) == live, "exported unit count")
+
+        # --- enemies: catalog, add/delete, EnemySet export ------------------
+        from mgr_level_editor import enemies, phase
+        scene = bpy.context.scene
+        phase_coll = bpy.data.collections["MGR_Phase"]
+        filled = enemies.backfill_markers()
+        check(filled == 8, f"enemy backfill: {filled}")
+        old0 = next(o for o in phase_coll.objects if o.get("mgr_index") == 0)
+        check(str(old0.get("mgr_enemy_type")) == "0", old0.get("mgr_enemy_type"))
+        check(old0.get("mgr_enemy_src") == 0, old0.get("mgr_enemy_src"))
+
+        check(enemies.catalog_exists(), "enemy catalog file")
+        count = enemies.populate_scene(scene)
+        check(count == 49, f"enemy catalog rows: {count}")
+        check(scene.mgr_enemy_loaded, "enemy catalog loaded flag")
+
+        enemy_layout = draw_panel(addon.MGR_PT_enemies, body=True)
+        check(enemy_layout.ops == ["mgr.enemy_add", "mgr.enemy_delete"],
+              enemy_layout.ops)
+
+        idx = next(i for i, it in enumerate(scene.mgr_enemy_items)
+                   if it.ident == "em0030")
+        scene.mgr_enemy_index = idx
+        scene.mgr_enemy_group = "0:0"
+        scene.mgr_enemy_set_type = 0
+        scene.mgr_enemy_yaw = 0.5
+        scene.mgr_enemy_drop_floor = False
+        scene.mgr_enemy_hp = -1
+        scene.cursor.location = (7.0, -9.0, 0.05)
+        before = len([o for o in phase_coll.objects
+                      if o.get("mgr_kind") == "enemy"])
+        bpy.ops.mgr.enemy_add()
+        new_marker = bpy.context.active_object
+        check(new_marker.get("mgr_kind") == "enemy", "enemy add marker")
+        check(new_marker.get("mgr_enemy_src") == -1, "new enemy src")
+        check(new_marker.get("mgr_enemy_id") == "131120", "new enemy id")
+        check(new_marker.get("mgr_enemy_model") == "em0030", "new enemy model")
+        check(new_marker.get("mgr_enemy_group") == "GROUP_00", "new enemy group")
+        check(new_marker.get("mgr_enemy_type") == "0", "new enemy settype")
+        check(abs(new_marker.rotation_euler.z - (0.5 + math.pi)) < 1e-6,
+              "new enemy yaw")
+        enemy_previews = [c for c in new_marker.children_recursive
+                          if c.get("mgr_enemy_preview")]
+        check(len(enemy_previews) == 1, len(enemy_previews))
+        after = len([o for o in phase_coll.objects
+                     if o.get("mgr_kind") == "enemy"])
+        check(after == before + 1, (before, after))
+
+        blob = enemies.export_enemy_set()
+        rows = phase.read_enemies(blob)
+        check(len(rows) == 9, f"enemy export rows: {len(rows)}")
+        check(rows[3]["set_no"] == 3 and rows[3]["id"] == "131120", rows[3])
+        check(rows[3]["group"] == "GROUP_00", rows[3])
+        check(rows[0]["pos"][0] > 10.0, rows[0])  # custom session position kept
+
+        new_name = new_marker.name
+        select([new_marker])
+        bpy.ops.mgr.enemy_delete()
+        check(new_name not in bpy.data.objects, "enemy delete")
+        rows = phase.read_enemies(enemies.export_enemy_set())
+        check(len(rows) == 8, f"enemy export after delete: {len(rows)}")
 
         # --- props: delete by handle, by mesh, multi-select -----------------
         real_project = addon.PROJECT

@@ -4,7 +4,7 @@ Top-level home for Blender addon development and the searchable prop catalog.
 This module is consumed by level authoring in `../level-structure/`, but it is
 independent of any single level.
 
-Status: 2026-12-12. Addon v0.3.7. Prop catalog (1322 models) and the
+Status: 2026-12-12. Addon v0.3.8. Prop catalog (1322 models) and the
 add-as-LY2-instance flow are verified in game (`bm0034`, `ba5041`). ItemInsta
 pickups (health/ammo/weapons) now import, add, and export through the phase.
 Build & Install also rebuilds Havok collision from the Blender scene. One
@@ -128,6 +128,26 @@ or that only DLC phases use (`[DLC-only]`). Those are blocked from adding unless
 See `docs/PICKUPS.md`. Alias names come from
 `core.dat` -> `itemlist.bxm`; the decode is documented in
 `docs/findings-item-aliases-20261210.md`.
+
+## Enemies (EnemySet)
+
+The **MGR Enemies** panel places new enemy spawn records at the 3D cursor.
+Enemies are `SetInfo` entries in `phase_edited/pe01_EnemySet.bxm`, not props:
+the record's `Id` encodes the model (`em{Id & 0xFFFF:04x}` for the `0x2xxxx`
+class). The list comes from `catalog/enemies.json` (49 types proven by shipped
+EnemySets), built by `tools/build_enemy_catalog.py`; thumbnails are the shared
+catalog renders.
+
+Spawn settings for the next enemy: **SetType**, **Group/wave**, **Yaw**,
+**Drop to floor** and **HP**. The marker gets the merged model preview
+automatically. The exporter rebuilds the EnemySet from the pristine
+`work/phase_current/pe01.dat` plus the blend markers, so adding/deleting is
+idempotent across builds and existing positions are preserved. `SetNo` is
+allocated per group (16 slots max).
+
+`GROUP_00` spawns at mission start; `GROUP_01` is the reinforcement wave.
+Triggers are not authored by this panel (the existing `cActEnemyGroupByNumber`
+records do the spawning). See `docs/ENEMIES.md`.
 
 ## Build & Install (unified pipeline)
 

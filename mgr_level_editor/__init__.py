@@ -1,7 +1,7 @@
 bl_info = {
     "name": "MGR Level Editor",
     "author": "custom tooling",
-    "version": (0, 3, 7),
+    "version": (0, 3, 8),
     "blender": (5, 3, 0),
     "description": "Metal Gear Rising level authoring helpers (scene, prop catalog, collision, export)",
     "category": "Import-Export",
@@ -544,11 +544,22 @@ def _import_phase_markers(enemy_path, sub_path, trig_path):
             props={"mgr_enemy_group": e.get("group", ""),
                    "mgr_enemy_group_index": e.get("group_index", -1),
                    "mgr_enemy_corps": e.get("corps", -1),
+                   "mgr_enemy_src": e.get("src", e.get("index", -1)),
                    "mgr_enemy_id": str(e.get("id", "")),
                    "mgr_enemy_type": str(e.get("type", "")),
+                   "mgr_enemy_hp": int(str(e.get("hp", "-1")) or -1),
+                   "mgr_enemy_set_no": e.get("set_no", -1),
+                   "mgr_enemy_set_flag": str(e.get("set_flag", "0")),
                    "mgr_enemy_model": e.get("model", ""),
                    "mgr_preview_model": e.get("model", ""),
-                   "mgr_enemy_label": e.get("label", "")})
+                   "mgr_enemy_label": e.get("label", ""),
+                   "mgr_enemy_orig_x": float(e.get("pos", [0, 0, 0])[0]),
+                   "mgr_enemy_orig_y": float(e.get("pos", [0, 0, 0])[1]),
+                   "mgr_enemy_orig_z": float(e.get("pos", [0, 0, 0])[2]),
+                   "mgr_enemy_orig_rot": float(e.get("rot", 0.0)),
+                   "mgr_enemy_orig_id": str(e.get("id", "")),
+                   "mgr_enemy_orig_type": str(e.get("type", "")),
+                   "mgr_enemy_orig_hp": int(str(e.get("hp", "-1")) or -1)})
         # Visual helper: show what this spawn actually spawns (never exported).
         try:
             from . import enemy_preview
@@ -573,28 +584,27 @@ class MGR_OT_export_phase(bpy.types.Operator):
     bl_idname = "mgr.export_phase"
     bl_label = "Export Phase Markers"
 
-    enemy_path: bpy.props.StringProperty(
-        subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_EnemySet.bxm"))
     sub_path: bpy.props.StringProperty(
         subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_sub.bxm"))
     trig_path: bpy.props.StringProperty(
         subtype="FILE_PATH", default=str(WORK / "editor/phase_edited/pe01_pos.bxm"))
+    enemy_base: bpy.props.StringProperty(
+        subtype="FILE_PATH", default=str(WORK / "phase_current/pe01.dat"),
+        description="Pristine phase DAT/EnemySet used as the enemy export base")
     out_dir: bpy.props.StringProperty(
         subtype="DIR_PATH", default=str(WORK / "editor/phase_edited"))
 
     def execute(self, context):
         from pathlib import Path
-        from .phase import (read_enemies, read_spawns, read_triggers,
-                            write_enemies, write_spawns, write_triggers)
+        from .phase import read_spawns, read_triggers, write_spawns, write_triggers
         coll = bpy.data.collections.get("MGR_Phase")
         if coll is None:
             return {"CANCELLED"}
         originals = {
-            "enemy": {e["index"]: e["pos"] for e in read_enemies(open(self.enemy_path, "rb").read())},
             "spawn": {s["index"]: s["pos"] for s in read_spawns(open(self.sub_path, "rb").read())},
             "trigger": {t["index"]: t["pos"] for t in read_triggers(open(self.trig_path, "rb").read())},
         }
-        groups = {"enemy": {}, "spawn": {}, "trigger": {}}
+        groups = {"spawn": {}, "trigger": {}}
         for ob in coll.objects:
             kind = ob.get("mgr_kind")
             if kind not in groups:
@@ -608,12 +618,17 @@ class MGR_OT_export_phase(bpy.types.Operator):
             groups[kind][idx] = pos
         out = Path(self.out_dir)
         out.mkdir(parents=True, exist_ok=True)
-        (out / "pe01_EnemySet.bxm").write_bytes(
-            write_enemies(open(self.enemy_path, "rb").read(), groups["enemy"]))
         (out / "pe01_sub.bxm").write_bytes(
             write_spawns(open(self.sub_path, "rb").read(), groups["spawn"]))
         (out / "pe01_pos.bxm").write_bytes(
             write_triggers(open(self.trig_path, "rb").read(), groups["trigger"]))
+        from . import enemies as enemies_mod
+        try:
+            enemy_blob = enemies_mod.export_enemy_set(self.enemy_base)
+        except Exception as exc:
+            self.report({"ERROR"}, f"enemy export: {exc}")
+            return {"CANCELLED"}
+        (out / "pe01_EnemySet.bxm").write_bytes(enemy_blob)
         self.report({"INFO"}, f"exported phase markers to {out}")
         return {"FINISHED"}
 
@@ -856,6 +871,9 @@ class MGR_OT_import_all(bpy.types.Operator):
             def phase_stage():
                 n = _import_phase_markers(paths["enemies"], paths["sub"],
                                           paths["trig"])
+                from . import enemies as enemies_mod
+                enemies_mod.backfill_markers(paths["enemies"])
+                bpy.context.scene[enemies_mod.IMPORTED_KEY] = 1
                 return f"phase {n} markers"
             stage("phase", phase_stage)
         else:
@@ -869,6 +887,14 @@ class MGR_OT_import_all(bpy.types.Operator):
             except Exception as exc:
                 extra = f", enemy previews failed ({exc})"
                 print(f"MGR IMPORT ERROR enemy previews: {exc}")
+            try:
+                from . import enemies as enemies_mod
+                filled = enemies_mod.backfill_markers(paths["enemies"])
+                if filled:
+                    extra += f", {filled} enemy markers backfilled"
+            except Exception as exc:
+                extra += f", enemy backfill failed ({exc})"
+                print(f"MGR IMPORT ERROR enemy backfill: {exc}")
             done.append(f"phase skipped (already imported{extra})")
 
         if bpy.data.collections.get("MGR_Areas") is None:
@@ -1622,6 +1648,299 @@ class MGR_PT_items(bpy.types.Panel):
                              icon="INFO")
 
 
+ENEMY_CATEGORIES = (
+    ("ALL", "All", "Every spawnable enemy type"),
+    ("infantry", "Infantry", "Soldiers, cyborgs, Gekkos and walkers"),
+    ("vehicle", "Vehicles", "GRADs, APCs, Sliders, Hammerheads"),
+    ("boss", "Bosses", "Boss and named-character records"),
+    ("npc", "NPCs", "Non-hostile actors"),
+    ("gimmick", "Gimmicks", "Cameras, VR cubes and test models"),
+)
+
+
+def _enemy_group_items(self, context):
+    """Dynamic enum: groups that already own SetInfo records."""
+    try:
+        from . import enemies
+        return enemies.group_choices()
+    except Exception as exc:
+        print(f"MGR enemy group list error: {exc}")
+        return [("0:0", "GROUP_00", "fallback")]
+
+
+def _enemy_match_state(scene):
+    """(matched flags, count) for the enemy list; 49 rows so no cache."""
+    items = scene.mgr_enemy_items
+    terms = [t for t in scene.mgr_enemy_query.lower()
+             .replace("_", " ").split() if t]
+    category = scene.mgr_enemy_category
+    matched = []
+    count = 0
+    for item in items:
+        text = item.search or f"{item.ident} {item.label}".lower()
+        hit = all(term in text for term in terms)
+        if category != "ALL" and item.category != category:
+            hit = False
+        matched.append(hit)
+        if hit:
+            count += 1
+    return matched, count
+
+
+def _selected_enemy_item(scene):
+    idx = scene.mgr_enemy_index
+    items = scene.mgr_enemy_items
+    matched, _count = _enemy_match_state(scene)
+    if not (0 <= idx < len(matched)) or not matched[idx]:
+        return None
+    return items[idx]
+
+
+class MGR_UL_enemy_catalog(bpy.types.UIList):
+    bl_idname = "MGR_UL_enemy_catalog"
+
+    def filter_items(self, context, data, propname):
+        try:
+            scene = context.scene
+            items = getattr(data, propname)
+            matched, _count = _enemy_match_state(scene)
+            if len(matched) != len(items):
+                terms = [t for t in scene.mgr_enemy_query.lower()
+                         .replace("_", " ").split() if t]
+                category = scene.mgr_enemy_category
+                return [self.bitflag_filter_item
+                        if (all(t in (it.search or
+                                      f"{it.ident} {it.label}".lower())
+                                for t in terms)
+                            and (category == "ALL" or it.category == category))
+                        else 0 for it in items], []
+            bit = self.bitflag_filter_item
+            return [bit if hit else 0 for hit in matched], []
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            return [], []
+
+    def draw_item(self, context, layout, data, item, icon, active_data,
+                  active_propname, index, *extra):
+        try:
+            if item is None:
+                return
+            row = layout.row(align=True)
+            icon_value = _thumbnail_icon(item)
+            if icon_value:
+                row.label(text=item.label or item.ident, icon_value=icon_value)
+            else:
+                row.label(text=item.label or item.ident, icon="MESH_DATA")
+            sub = row.row(align=True)
+            sub.alignment = "RIGHT"
+            sub.label(text=item.ident)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            layout.label(text="enemy row draw error", icon="ERROR")
+
+
+class MGR_OT_enemy_add(bpy.types.Operator):
+    bl_idname = "mgr.enemy_add"
+    bl_label = "Add Enemy At Cursor"
+    bl_description = ("Create a new EnemySet spawn marker at the 3D cursor "
+                      "with its model preview")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from . import enemies
+        scene = context.scene
+        if not hasattr(scene, "mgr_enemy_items"):
+            self.report({"ERROR"}, "enemy properties missing; reload the addon")
+            return {"CANCELLED"}
+        item = _selected_enemy_item(scene)
+        if item is None:
+            self.report({"ERROR"}, "select an enemy type first")
+            return {"CANCELLED"}
+        entry = enemies.entry_by_model(item.ident)
+        if entry is None:
+            self.report({"ERROR"}, f"{item.ident} is not in the enemy catalog")
+            return {"CANCELLED"}
+        try:
+            marker = enemies.add_enemy(
+                entry["id"], entry["model"],
+                set_type=int(scene.mgr_enemy_set_type),
+                group_key=str(scene.mgr_enemy_group),
+                yaw=float(scene.mgr_enemy_yaw),
+                drop_floor=bool(scene.mgr_enemy_drop_floor),
+                hp=int(scene.mgr_enemy_hp))
+        except Exception as exc:
+            self.report({"ERROR"}, f"add enemy failed: {exc}")
+            return {"CANCELLED"}
+        self.report({"INFO"},
+                    f'added {item.label or entry["model"]} to '
+                    f'{marker.get("mgr_enemy_group", "?")} ({marker.name})')
+        return {"FINISHED"}
+
+
+class MGR_OT_enemy_delete(bpy.types.Operator):
+    bl_idname = "mgr.enemy_delete"
+    bl_label = "Delete Selected Enemies"
+    bl_description = ("Remove selected enemy spawn markers and their previews "
+                      "(multi-select supported)")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from . import enemies
+        targets = list(context.selected_objects)
+        if context.active_object is not None:
+            targets.append(context.active_object)
+        names = enemies.delete_markers(targets)
+        if not names:
+            self.report({"ERROR"}, "select one or more enemy markers first")
+            return {"CANCELLED"}
+        if len(names) == 1:
+            self.report({"INFO"}, f"removed {names[0]}")
+        else:
+            self.report({"INFO"},
+                        f"removed {len(names)} enemies: {', '.join(names)}")
+        return {"FINISHED"}
+
+
+class MGR_PT_enemies(bpy.types.Panel):
+    bl_label = "MGR Enemies"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "MGR"
+
+    def draw(self, context):
+        try:
+            self._draw_body(context)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            _write_panel_error("enemies panel draw:\n" + traceback.format_exc())
+            self.layout.label(text="Enemies panel error (see console)",
+                              icon="ERROR")
+
+    def _draw_body(self, context):
+        layout = self.layout
+        scene = context.scene
+        from . import enemies
+        coll = bpy.data.collections.get("MGR_Phase")
+        count = len([o for o in (coll.objects if coll else [])
+                     if o.get("mgr_kind") == "enemy"])
+        layout.label(text=f"{count} enemy markers")
+        if not hasattr(scene, "mgr_enemy_items"):
+            layout.label(text="Enemy properties are not registered", icon="ERROR")
+            layout.label(text="Reload the addon or restart Blender")
+            return
+        if not enemies.catalog_exists():
+            layout.label(text="No enemy catalog", icon="INFO")
+            layout.label(text=str(enemies.ENEMIES_JSON))
+            return
+        if not scene.mgr_enemy_loaded or len(scene.mgr_enemy_items) == 0:
+            layout.label(text="Loading enemy catalog...", icon="SORTTIME")
+            _schedule_enemy_populate(scene)
+            return
+        row = layout.row(align=True)
+        row.prop(scene, "mgr_enemy_query", text="", icon="VIEWZOOM")
+        row = layout.row(align=True)
+        row.prop(scene, "mgr_enemy_category", text="")
+        _matched, matches = _enemy_match_state(scene)
+        layout.label(text=f"{matches} / {len(scene.mgr_enemy_items)} enemy types")
+        layout.template_list("MGR_UL_enemy_catalog", "", scene,
+                             "mgr_enemy_items", scene, "mgr_enemy_index",
+                             rows=9)
+
+        item = _selected_enemy_item(scene)
+        if item is None:
+            return
+        entry = enemies.entry_by_model(item.ident)
+        if entry is None:
+            return
+        box = layout.box()
+        split = box.split(factor=0.36)
+        left = split.column()
+        icon_value = _thumbnail_icon(item)
+        if icon_value:
+            left.template_icon(icon_value=icon_value, scale=4.0)
+        else:
+            left.label(text="(no thumbnail)", icon="IMAGE_DATA")
+        info = split.column()
+        info.label(text=item.label or entry.get("name") or item.ident,
+                   icon="PROPERTIES")
+        info.label(text=f'{entry.get("model", item.ident)}  '
+                        f'{entry.get("hex", "")}')
+        info.label(text=f'Id {entry.get("id", "?")} · '
+                        f'{entry.get("category", "")}')
+        info.label(text=f'Used {entry.get("usage", 0)}× in shipped levels')
+        types = ", ".join(str(t) for t in entry.get("settypes", []))
+        if types:
+            info.label(text=f"SetTypes: {types}")
+
+        spawn = layout.box()
+        spawn.label(text="Spawn settings (next enemy only)")
+        spawn.prop(scene, "mgr_enemy_set_type", text="SetType")
+        spawn.prop(scene, "mgr_enemy_group", text="Group / wave")
+        spawn.prop(scene, "mgr_enemy_yaw", text="Yaw")
+        spawn.prop(scene, "mgr_enemy_drop_floor", text="Drop to floor")
+        spawn.prop(scene, "mgr_enemy_hp", text="HP (-1 = default)")
+        spawn.operator("mgr.enemy_add", icon="ADD")
+        layout.operator("mgr.enemy_delete", icon="TRASH")
+        layout.label(text="GROUP_00 spawns at mission start; GROUP_01 is the wave.",
+                     icon="INFO")
+
+
+_ENEMY_LOAD_TIMER = None
+
+
+def _populate_enemy_job(scene_name=None):
+    global _ENEMY_LOAD_TIMER
+    _ENEMY_LOAD_TIMER = None
+    if not hasattr(bpy.types.Scene, "mgr_enemy_items"):
+        return None
+    scene = None
+    try:
+        scene = bpy.context.scene
+    except Exception:
+        scene = None
+    if scene is None and scene_name:
+        scene = bpy.data.scenes.get(scene_name)
+    if scene is None and bpy.data.scenes:
+        scene = bpy.data.scenes[0]
+    if scene is None:
+        return None
+    from . import enemies
+    try:
+        count = enemies.populate_scene(scene)
+        scene.mgr_enemy_loaded = bool(count)
+        if scene.mgr_enemy_index >= count:
+            scene.mgr_enemy_index = 0
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        _write_panel_error("enemy populate:\n" + traceback.format_exc())
+        scene.mgr_enemy_loaded = False
+    _tag_catalog_redraw()
+    return None
+
+
+def _schedule_enemy_populate(scene=None):
+    global _ENEMY_LOAD_TIMER
+    if _ENEMY_LOAD_TIMER is not None:
+        return
+    scene_name = None
+    try:
+        target = scene or bpy.context.scene
+        scene_name = target.name
+        if getattr(target, "mgr_enemy_loaded", False):
+            return
+    except Exception:
+        pass
+    try:
+        _ENEMY_LOAD_TIMER = bpy.app.timers.register(
+            lambda: _populate_enemy_job(scene_name), first_interval=0.05)
+    except Exception as exc:
+        print(f"MGR enemy catalog timer failed: {exc}")
+        _ENEMY_LOAD_TIMER = None
+
 
 class MGR_PT_panel(bpy.types.Panel):
     bl_label = "MGR Level Editor"
@@ -1701,7 +2020,9 @@ CLASSES = (MGR_AddonPreferences, MGR_PropCatalogItem, MGR_UL_prop_catalog,
            MGR_OT_toggle_enemy_preview,
            MGR_OT_add_box, MGR_PT_panel, MGR_PT_prop_catalog,
            MGR_OT_add_item, MGR_OT_export_items,
-           MGR_OT_delete_item, MGR_PT_items)
+           MGR_OT_delete_item, MGR_PT_items,
+            MGR_UL_enemy_catalog, MGR_OT_enemy_add, MGR_OT_enemy_delete,
+            MGR_PT_enemies)
 
 
 def _select_prop_parent(scene, depsgraph=None):
@@ -1813,6 +2134,15 @@ def _load_catalog_after_load(*_args):
         _enemy_preview.clear_cache()
     except Exception:
         pass
+    try:
+        from . import enemies as _enemies
+        _enemies.clear_cache()
+    except Exception:
+        pass
+    try:
+        _schedule_enemy_populate()
+    except Exception:
+        pass
 
 
 def _ensure_item_props():
@@ -1856,6 +2186,51 @@ def _ensure_item_props():
                         "At Cursor (None / red = attack / blue = precise cut)")
 
 
+def _ensure_enemy_props():
+    """Create the enemy-panel Scene properties if they are missing.
+
+    The collection type (MGR_PropCatalogItem) must be registered first, so
+    this runs after the CLASSES loop and from the repair timer.
+    """
+    scene = bpy.types.Scene
+    if not hasattr(scene, "mgr_enemy_items"):
+        scene.mgr_enemy_items = bpy.props.CollectionProperty(
+            type=MGR_PropCatalogItem)
+    if not hasattr(scene, "mgr_enemy_index"):
+        scene.mgr_enemy_index = bpy.props.IntProperty(default=0)
+    if not hasattr(scene, "mgr_enemy_loaded"):
+        scene.mgr_enemy_loaded = bpy.props.BoolProperty(default=False)
+    if not hasattr(scene, "mgr_enemy_query"):
+        scene.mgr_enemy_query = bpy.props.StringProperty(
+            name="Search", default="", update=_redraw)
+    if not hasattr(scene, "mgr_enemy_category"):
+        scene.mgr_enemy_category = bpy.props.EnumProperty(
+            name="Category", items=ENEMY_CATEGORIES, default="ALL",
+            update=_redraw)
+    if not hasattr(scene, "mgr_enemy_set_type"):
+        scene.mgr_enemy_set_type = bpy.props.IntProperty(
+            name="SetType", default=0, min=0, max=255,
+            description="SetInfo SetType (cyborgs: 1 = gun; 0 = default)")
+    if not hasattr(scene, "mgr_enemy_group"):
+        scene.mgr_enemy_group = bpy.props.EnumProperty(
+            name="Group", items=_enemy_group_items,
+            description="GroupList that receives the new enemy")
+    if not hasattr(scene, "mgr_enemy_yaw"):
+        scene.mgr_enemy_yaw = bpy.props.FloatProperty(
+            name="Yaw", default=0.0, subtype="ANGLE",
+            min=-math.tau, max=math.tau,
+            description="Game yaw applied to the new enemy (radians)")
+    if not hasattr(scene, "mgr_enemy_drop_floor"):
+        scene.mgr_enemy_drop_floor = bpy.props.BoolProperty(
+            name="Drop to floor", default=False,
+            description="Align the model's feet with world Z=0")
+    if not hasattr(scene, "mgr_enemy_hp"):
+        scene.mgr_enemy_hp = bpy.props.IntProperty(
+            name="HP", default=-1,
+            description="SetInfo Hp; -1 keeps the game default")
+    return True
+
+
 _ENSURE_TIMER = None
 
 
@@ -1866,6 +2241,10 @@ def _ensure_props_job():
         _ensure_item_props()
     except Exception as exc:
         print(f"MGR item property repair failed: {exc}")
+    try:
+        _ensure_enemy_props()
+    except Exception as exc:
+        print(f"MGR enemy property repair failed: {exc}")
     return None
 
 
@@ -1981,15 +2360,18 @@ def register():
         description="Yaw applied to the new prop (degrees)")
     scene.mgr_catalog_drop_floor = bpy.props.BoolProperty(
         name="Drop to floor", default=True)
+    _ensure_enemy_props()
     if _select_prop_parent not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(_select_prop_parent)
     if _load_catalog_after_load not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_load_catalog_after_load)
     _schedule_catalog_populate()
+    _schedule_enemy_populate()
 
 
 def unregister():
     global _PREVIEWS, _LOAD_TIMER, _POPULATE_ERROR, _ENSURE_TIMER
+    global _ENEMY_LOAD_TIMER
     if _ENSURE_TIMER is not None:
         try:
             bpy.app.timers.unregister(_ENSURE_TIMER)
@@ -2002,6 +2384,12 @@ def unregister():
         except Exception:
             pass
         _LOAD_TIMER = None
+    if _ENEMY_LOAD_TIMER is not None:
+        try:
+            bpy.app.timers.unregister(_ENEMY_LOAD_TIMER)
+        except Exception:
+            pass
+        _ENEMY_LOAD_TIMER = None
     _POPULATE_ERROR = None
     if _select_prop_parent in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(_select_prop_parent)
@@ -2017,11 +2405,20 @@ def unregister():
                  "mgr_catalog_category",
                  "mgr_catalog_yaw", "mgr_catalog_drop_floor",
                  "mgr_item_preset", "mgr_item_alias", "mgr_item_room",
-                 "mgr_item_allow_unused", "mgr_item_box_type"):
+                 "mgr_item_allow_unused", "mgr_item_box_type",
+                 "mgr_enemy_items", "mgr_enemy_index", "mgr_enemy_loaded",
+                 "mgr_enemy_query", "mgr_enemy_category",
+                 "mgr_enemy_set_type", "mgr_enemy_group", "mgr_enemy_yaw",
+                 "mgr_enemy_drop_floor", "mgr_enemy_hp"):
         try:
             delattr(bpy.types.Scene, attr)
         except AttributeError:
             pass
+    try:
+        from . import enemies as _enemies
+        _enemies.clear_cache()
+    except Exception:
+        pass
     try:
         delattr(bpy.types.Object, "mgr_box_type")
     except AttributeError:
