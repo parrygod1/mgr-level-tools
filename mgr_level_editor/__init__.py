@@ -1,7 +1,7 @@
 bl_info = {
     "name": "MGR Level Editor",
     "author": "custom tooling",
-    "version": (0, 3, 5),
+    "version": (0, 3, 7),
     "blender": (5, 3, 0),
     "description": "Metal Gear Rising level authoring helpers (scene, prop catalog, collision, export)",
     "category": "Import-Export",
@@ -94,7 +94,7 @@ class MGR_OT_export_ly2(bpy.types.Operator):
             key = (str(ob["mgr_prop"]), int(ob["mgr_instance"]))
             instances.setdefault(key, []).append(ob)
             entries.append({"id": str(ob["mgr_id"]) if ob.get("mgr_id") else None,
-                            "type": ob.type,
+                            "type": ob.type, "root": bool(ob.get("mgr_prop_root")),
                             "group": key[0], "instance": key[1]})
 
         manifest = project.load(PROJECT)
@@ -112,7 +112,8 @@ class MGR_OT_export_ly2(bpy.types.Operator):
         scene = {}
         for key, ident in plan["bindings"].items():
             obs = instances[key]
-            handle = next((o for o in obs if o.type == "EMPTY"), obs[0])
+            handle = next((o for o in obs if o.get("mgr_prop_root")),
+                          next((o for o in obs if o.type == "EMPTY"), obs[0]))
             for o in obs:
                 o["mgr_id"] = ident
             loc, rot, scale = handle.matrix_world.decompose()
@@ -177,9 +178,9 @@ class MGR_OT_duplicate_prop(bpy.types.Operator):
 
 
 def prop_marker(ob):
-    """Walk up from a prop mesh (or the handle itself) to its marker empty."""
+    """Walk up from a prop mesh (or the root itself) to its prop root."""
     while ob is not None:
-        if ob.type == "EMPTY" and "mgr_prop" in ob:
+        if ob.get("mgr_prop_root") or (ob.type == "EMPTY" and "mgr_prop" in ob):
             return ob
         ob = ob.parent
     return None
@@ -232,6 +233,96 @@ class MGR_OT_delete_prop(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _selected_phase_marker(context):
+    """The enemy/spawn marker behind the active or any selected object."""
+    from . import enemy_preview as _ep  # noqa: F401  (keeps import warm)
+    candidates = []
+    if context.active_object is not None:
+        candidates.append(context.active_object)
+    candidates.extend(context.selected_objects)
+    for ob in candidates:
+        node = ob
+        while node is not None:
+            if node.get("mgr_kind") in ("enemy", "spawn"):
+                return node
+            node = node.parent
+    return None
+
+
+class MGR_OT_refresh_enemy_previews(bpy.types.Operator):
+    bl_idname = "mgr.refresh_enemy_previews"
+    bl_label = "Refresh Enemy Previews"
+    bl_description = ("Show the model each enemy spawn actually spawns "
+                      "(visual preview only, never exported)")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from . import enemy_preview
+        markers, meshes = enemy_preview.refresh_all()
+        self.report({"INFO"}, f"enemy previews: {meshes} meshes on "
+                              f"{markers} markers")
+        return {"FINISHED"}
+
+
+class MGR_OT_apply_enemy_preview(bpy.types.Operator):
+    bl_idname = "mgr.apply_enemy_preview"
+    bl_label = "Apply Preview Model"
+    bl_description = ("Build the visual model named in the selected "
+                      "enemy/spawn marker's Model field (display only)")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from . import enemy_preview
+        marker = _selected_phase_marker(context)
+        if marker is None:
+            self.report({"ERROR"}, "select an enemy or spawn marker first")
+            return {"CANCELLED"}
+        model = str(marker.get("mgr_preview_model")
+                    or marker.get("mgr_enemy_model") or "").strip().lower()
+        if not model:
+            self.report({"ERROR"}, "set a model id first (e.g. em0140)")
+            return {"CANCELLED"}
+        made = enemy_preview.build_preview(marker, model)
+        if not made:
+            self.report({"ERROR"}, f"no loadable mesh for model {model}")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"{marker.name}: preview {model} ({made} meshes)")
+        return {"FINISHED"}
+
+
+class MGR_OT_toggle_enemy_preview(bpy.types.Operator):
+    bl_idname = "mgr.toggle_enemy_preview"
+    bl_label = "Toggle Preview Visibility"
+    bl_description = "Show/hide the selected marker's model preview in renders"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from . import enemy_preview
+        marker = _selected_phase_marker(context)
+        if marker is None:
+            self.report({"ERROR"}, "select an enemy or spawn marker first")
+            return {"CANCELLED"}
+        visible = not bool(marker.get("mgr_enemy_preview_on", 0))
+        enemy_preview.set_preview_visible(marker, visible)
+        self.report({"INFO"}, f"{marker.name}: preview "
+                              f"{'visible' if visible else 'hidden'}")
+        return {"FINISHED"}
+
+
+class MGR_OT_convert_prop_roots(bpy.types.Operator):
+    bl_idname = "mgr.convert_prop_roots"
+    bl_label = "Convert Prop Handles"
+    bl_description = ("Replace legacy axis empties with invisible box roots "
+                      "that are easy to select (existing positions untouched)")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from . import prop_roots
+        made = prop_roots.upgrade_all()
+        self.report({"INFO"}, f"converted {made} prop handle(s)")
+        return {"FINISHED"}
+
+
 def _group_prop_instances(coll=None):
     """Parent each LY2 prop instance's meshes under one selectable empty.
 
@@ -262,32 +353,39 @@ def _group_prop_instances(coll=None):
         for ob in obs:
             ob.parent = emp
             ob.matrix_parent_inverse = inv
+        from . import prop_roots
+        prop_roots.upgrade(emp)
         made += 1
     return made
 
 
 def _normalize_prop_handles(coll=None):
-    """Make prop handles yaw-only, axis-style, with unselectable children.
+    """Make prop roots yaw-only boxes, with unselectable children.
 
     The instance position is authored data (props sit on bridges, rooftops,
-    etc.), so this must never move the handle. LY2 stores only a yaw
+    etc.), so this must never move the root. LY2 stores only a yaw
     rotation: keep the imported (90deg, 0, yaw) base and clear any tilt.
+    Legacy empty handles are upgraded to the new invisible box root here.
     """
+    from . import prop_roots
     if coll is None:
         coll = bpy.data.collections.get("MGR_Props")
     if coll is None:
         return 0
     bpy.context.view_layer.update()
     fixed = 0
-    for ob in coll.objects:
-        if ob.type != "EMPTY" or "mgr_prop" not in ob:
+    for ob in list(coll.objects):
+        if "mgr_prop" not in ob or (ob.type != "EMPTY"
+                                    and not ob.get(prop_roots.ROOT_KEY)):
             continue
-        e = ob.matrix_world.to_euler()
-        ob.rotation_mode = "XYZ"
-        ob.rotation_euler = (math.radians(90), 0.0, e.z)
-        ob.empty_display_type = "PLAIN_AXES"
-        ob.empty_display_size = 0.5
-        for child in ob.children:
+        root = ob if ob.get(prop_roots.ROOT_KEY) else prop_roots.upgrade(ob)
+        if root is None:
+            continue
+        e = root.matrix_world.to_euler()
+        root.rotation_mode = "XYZ"
+        root.rotation_euler = (math.radians(90), 0.0, e.z)
+        prop_roots.style(root)
+        for child in root.children:
             child.hide_select = True
         fixed += 1
     bpy.context.view_layer.update()
@@ -445,11 +543,24 @@ def _import_phase_markers(enemy_path, sub_path, trig_path):
             style_kind="enemy_wave" if wave else "enemy", yaw=e.get("rot", 0.0),
             props={"mgr_enemy_group": e.get("group", ""),
                    "mgr_enemy_group_index": e.get("group_index", -1),
-                   "mgr_enemy_corps": e.get("corps", -1)})
+                   "mgr_enemy_corps": e.get("corps", -1),
+                   "mgr_enemy_id": str(e.get("id", "")),
+                   "mgr_enemy_type": str(e.get("type", "")),
+                   "mgr_enemy_model": e.get("model", ""),
+                   "mgr_preview_model": e.get("model", ""),
+                   "mgr_enemy_label": e.get("label", "")})
+        # Visual helper: show what this spawn actually spawns (never exported).
+        try:
+            from . import enemy_preview
+            marker = bpy.data.objects[f'Enemy_{e["index"]}_{e["id"]}']
+            enemy_preview.build_preview(marker, e.get("model", ""))
+        except Exception as exc:
+            print(f"MGR enemy preview failed for {e.get('id')}: {exc}")
         n += 1
     for s in read_spawns(open(sub_path, "rb").read()):
         add(f'Spawn_{s["index"]}_{s["name"]}', "spawn", s["index"], s["pos"], s["name"],
-            yaw=math.radians(s.get("yaw", 0.0)))
+            yaw=math.radians(s.get("yaw", 0.0)),
+            props={"mgr_enemy_model": "", "mgr_preview_model": ""})
         n += 1
     for t in read_triggers(open(trig_path, "rb").read()):
         add(f'Trigger_{t["index"]}_{t["id"]}', "trigger", t["index"], t["pos"], t["id"],
@@ -736,7 +847,10 @@ class MGR_OT_import_all(bpy.types.Operator):
                         f'{fixed} yaw-fixed, {hidden} variants hidden{extra})')
             stage("props", props_stage)
         else:
-            done.append("props skipped (already imported)")
+            from . import prop_roots
+            converted = prop_roots.upgrade_all()
+            extra = f", {converted} handles converted" if converted else ""
+            done.append(f"props skipped (already imported{extra})")
 
         if bpy.data.collections.get("MGR_Phase") is None:
             def phase_stage():
@@ -745,7 +859,17 @@ class MGR_OT_import_all(bpy.types.Operator):
                 return f"phase {n} markers"
             stage("phase", phase_stage)
         else:
-            done.append("phase skipped (already imported)")
+            # Previews are automatic on import: (re)build them for an
+            # already-imported phase, e.g. a scene saved before they existed.
+            try:
+                from . import enemy_preview
+                p_markers, p_meshes = enemy_preview.refresh_all()
+                extra = (f", {p_meshes} enemy preview meshes on "
+                         f"{p_markers} markers" if p_meshes else "")
+            except Exception as exc:
+                extra = f", enemy previews failed ({exc})"
+                print(f"MGR IMPORT ERROR enemy previews: {exc}")
+            done.append(f"phase skipped (already imported{extra})")
 
         if bpy.data.collections.get("MGR_Areas") is None:
             def areas_stage():
@@ -1295,6 +1419,17 @@ class MGR_PT_prop_catalog(bpy.types.Panel):
             info.label(text="Rigged (preview is static pose)", icon="ARMATURE_DATA")
         if entry.get("in_room"):
             info.label(text=f'in room {entry["in_room"]}x', icon="CHECKMARK")
+        # Prop details for the list selection (cuttable lives in the
+        # model's _DRInfo.bxm; see prop_info). Scene prop selection does
+        # not drive this panel.
+        from . import prop_info
+        info.label(text=prop_info.cuttable_status(entry, entry["id"]))
+        _dat_names = prop_info.model_dat_entries(entry["id"])
+        _mot = [n for n in _dat_names if n.lower().endswith(".mot")]
+        if _mot:
+            info.label(text=f"Animation: {', '.join(_mot)}")
+        if any(n.lower().endswith("_col.hkx") for n in _dat_names):
+            info.label(text="Collision: model-side (_col.hkx)")
         row = box.row(align=True)
         row.prop(scene, "mgr_catalog_yaw", text="Yaw")
         row.prop(scene, "mgr_catalog_drop_floor", text="Drop to floor")
@@ -1329,7 +1464,9 @@ class MGR_OT_add_item(bpy.types.Operator):
                         "in shipped levels; enable 'Allow risky item' to add it")
             return {"CANCELLED"}
         try:
-            ob = items.add_item(alias, room=scene.mgr_item_room)
+            ob = items.add_item(
+                alias, room=scene.mgr_item_room,
+                box_type=getattr(scene, "mgr_item_box_type", "NONE"))
         except Exception as exc:
             self.report({"ERROR"}, f"add pickup failed: {exc}")
             return {"CANCELLED"}
@@ -1465,6 +1602,11 @@ class MGR_PT_items(bpy.types.Panel):
         if risky:
             box.prop(scene, "mgr_item_allow_unused", text="Allow risky item")
             box.label(text=f"{tag}: not safe in this phase", icon="ERROR")
+        # Spawn settings for the next new pickup only. Already-placed
+        # pickups keep the box they were imported/spawned with; there is
+        # deliberately no box selection for selected pickups.
+        if hasattr(scene, "mgr_item_box_type"):
+            box.prop(scene, "mgr_item_box_type", text="Breakable box")
         box.operator("mgr.add_item", icon="ADD")
         layout.operator("mgr.delete_item", icon="TRASH")
         marker_for = getattr(items, "marker_for", None)
@@ -1478,6 +1620,7 @@ class MGR_PT_items(bpy.types.Panel):
             if selected:
                 layout.label(text=f"{len(selected)} pickup marker(s) selected",
                              icon="INFO")
+
 
 
 class MGR_PT_panel(bpy.types.Panel):
@@ -1501,6 +1644,48 @@ class MGR_PT_panel(bpy.types.Panel):
         layout.operator("mgr.delete_prop")
         layout.separator()
         layout.operator("mgr.add_box")
+        try:
+            _draw_selected_sections(layout, context)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            layout.label(text="details draw failed (see console)",
+                         icon="ERROR")
+
+def _draw_selected_sections(layout, context):
+    # Only the enemy/spawn model preview lives in this panel. Prop
+    # details belong to the MGR Prop Catalog panel (list selection),
+    # and the breakable-box setting belongs to the MGR Pickups panel
+    # (selected pickup markers there) -- neither shows here.
+    # --- Enemy / spawn model preview --------------------------------
+    marker = _selected_phase_marker(context)
+    if marker is not None:
+        from . import enemy_preview as _ep  # noqa: F401
+        from .phase import enemy_label as _enemy_label
+        box = layout.box()
+        kind = str(marker.get("mgr_kind", "marker"))
+        box.label(text=f"{kind.title()} Model Preview", icon="GHOST")
+        if kind == "enemy":
+            box.label(text=f"Spawns: {_enemy_label(marker.get('mgr_enemy_id', marker.get('mgr_id', '')), marker.get('mgr_enemy_type', ''))} "
+                           f"(Id {marker.get('mgr_enemy_id', marker.get('mgr_id', '-'))}, "
+                           f"SetType {marker.get('mgr_enemy_type', '-')})")
+        model = str(marker.get("mgr_enemy_model")
+                    or marker.get("mgr_preview_model") or "")
+        if model:
+            from . import catalog as _catalog
+            entry = _catalog.entry_by_id(model)
+            shown = (entry or {}).get("name") or model
+            box.label(text=f"Model: {model} ({shown})")
+        else:
+            box.label(text="Model: none set")
+        if "mgr_preview_model" in marker:
+            box.prop(marker, '["mgr_preview_model"]', text="Model ID")
+        else:
+            box.label(text="No model set")
+        row = box.row(align=True)
+        row.operator("mgr.apply_enemy_preview", text="Apply", icon="ADD")
+        row.operator("mgr.toggle_enemy_preview", text="Show/Hide",
+                     icon="HIDE_OFF")
 
 
 CLASSES = (MGR_AddonPreferences, MGR_PropCatalogItem, MGR_UL_prop_catalog,
@@ -1511,6 +1696,9 @@ CLASSES = (MGR_AddonPreferences, MGR_PropCatalogItem, MGR_UL_prop_catalog,
            MGR_OT_export_collision, MGR_OT_export_wmb,
            MGR_OT_export_ly2, MGR_OT_export_phase,
            MGR_OT_duplicate_prop, MGR_OT_delete_prop,
+           MGR_OT_convert_prop_roots,
+           MGR_OT_refresh_enemy_previews, MGR_OT_apply_enemy_preview,
+           MGR_OT_toggle_enemy_preview,
            MGR_OT_add_box, MGR_PT_panel, MGR_PT_prop_catalog,
            MGR_OT_add_item, MGR_OT_export_items,
            MGR_OT_delete_item, MGR_PT_items)
@@ -1616,6 +1804,15 @@ def _load_catalog_after_load(*_args):
         _populate_catalog_job()
     except Exception:
         _schedule_catalog_populate()
+    try:
+        _schedule_box_sync()
+    except Exception:
+        pass
+    try:
+        from . import enemy_preview as _enemy_preview
+        _enemy_preview.clear_cache()
+    except Exception:
+        pass
 
 
 def _ensure_item_props():
@@ -1652,6 +1849,11 @@ def _ensure_item_props():
         scene.mgr_item_allow_unused = bpy.props.BoolProperty(
             name="Allow risky items", default=False,
             description="Allow items not used by base phases or DLC-only items")
+    if not hasattr(scene, "mgr_item_box_type"):
+        scene.mgr_item_box_type = bpy.props.EnumProperty(
+            name="Breakable box", items=BOX_TYPE_ITEMS, default="NONE",
+            description="Box for the next pickup added with Add Pickup "
+                        "At Cursor (None / red = attack / blue = precise cut)")
 
 
 _ENSURE_TIMER = None
@@ -1703,9 +1905,65 @@ def _drop_stale_submodules():
                 delattr(module, attr)
 
 
+BOX_TYPE_ITEMS = (
+    ("NONE", "None", "Ordinary prop, no breakable item box"),
+    ("RED", "Red box", "Breakable box opened by simply attacking it"),
+    ("BLUE", "Blue box", "Breakable box opened only by a precise cut"),
+)
+
+
+def _on_box_type_update(obj, context):
+    # Mirror the RNA enum into a custom property so export (and older saved
+    # scenes) can read one canonical value.
+    try:
+        obj["mgr_box_type_value"] = str(obj.mgr_box_type)
+    except Exception:
+        pass
+
+
+def _ensure_object_props():
+    """Object RNA props for the prop panel (idempotent, reload-safe)."""
+    obj_type = bpy.types.Object
+    if not hasattr(obj_type, "mgr_box_type"):
+        obj_type.mgr_box_type = bpy.props.EnumProperty(
+            name="Breakable box", items=BOX_TYPE_ITEMS, default="NONE",
+            update=_on_box_type_update,
+            description="Treasure box behaviour for this prop "
+                        "(None / red = attack / blue = precise cut)")
+
+
+_BOX_SYNC_TIMER = None
+
+
+def _sync_box_values_job():
+    global _BOX_SYNC_TIMER
+    _BOX_SYNC_TIMER = None
+    try:
+        for ob in bpy.data.objects:
+            value = ob.get("mgr_box_type_value")
+            if value and str(value) != str(getattr(ob, "mgr_box_type", "")):
+                ob.mgr_box_type = str(value)
+    except Exception as exc:
+        print(f"MGR box-type sync failed: {exc}")
+    return None
+
+
+def _schedule_box_sync():
+    global _BOX_SYNC_TIMER
+    if _BOX_SYNC_TIMER is not None:
+        return
+    try:
+        _BOX_SYNC_TIMER = bpy.app.timers.register(
+            _sync_box_values_job, first_interval=0.5)
+    except Exception:
+        _BOX_SYNC_TIMER = None
+
+
 def register():
     _drop_stale_submodules()
     _ensure_item_props()
+    _ensure_object_props()
+    _schedule_box_sync()
     for c in CLASSES:
         bpy.utils.register_class(c)
     scene = bpy.types.Scene
@@ -1759,11 +2017,15 @@ def unregister():
                  "mgr_catalog_category",
                  "mgr_catalog_yaw", "mgr_catalog_drop_floor",
                  "mgr_item_preset", "mgr_item_alias", "mgr_item_room",
-                 "mgr_item_allow_unused"):
+                 "mgr_item_allow_unused", "mgr_item_box_type"):
         try:
             delattr(bpy.types.Scene, attr)
         except AttributeError:
             pass
+    try:
+        delattr(bpy.types.Object, "mgr_box_type")
+    except AttributeError:
+        pass
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
 

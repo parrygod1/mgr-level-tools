@@ -1,4 +1,4 @@
-# MGR Level Editor (Blender 5.3 addon, v0.3.5)
+# MGR Level Editor (Blender 5.3 addon, v0.3.7)
 
 Standalone level authoring addon. No MGR2Blender2MGR code is used.
 

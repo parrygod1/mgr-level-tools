@@ -103,8 +103,10 @@ def plan_export(entries, data):
     new_ids = []
     for key in sorted(by_key):
         obs = by_key[key]
-        # Prefer an explicit handle (empty) id, then any child id.
-        ordered = sorted(obs, key=lambda e: 0 if e.get("type") == "EMPTY" else 1)
+        # Prefer the explicit prop root id, then a legacy empty handle, then
+        # any child id.
+        ordered = sorted(obs, key=lambda e: (
+            0 if e.get("root") else (1 if e.get("type") == "EMPTY" else 2)))
         ids = {str(e["id"]) for e in obs if e.get("id")}
         if len(ids) > 1:
             errors.append(f"{key[0]}[{key[1]}] has conflicting ids "

@@ -134,16 +134,18 @@ def load_catalog(path=CATALOG, force=False):
         return _cache["data"]
     data = json.loads(path.read_text(encoding="utf-8"))
     # User renames are stored separately so they survive catalog rebuilds.
+    overrides = {}
     if NAMES_USER.exists():
         try:
             overrides = json.loads(NAMES_USER.read_text(encoding="utf-8"))
         except Exception:
             overrides = {}
-        for entry in data.get("entries", []):
-            name = overrides.get(str(entry.get("id", "")).lower())
-            if name:
-                entry["name"] = str(name)
-                entry["search"] = _search_text(entry)
+    for entry in data.get("entries", []):
+        ident = str(entry.get("id", "")).lower()
+        name = overrides.get(ident)
+        if name:
+            entry["name"] = str(name)
+            entry["search"] = _search_text(entry)
     _cache.update(mtime=mtime, data=data)
     _rebuild_indexes(data)
     return data
@@ -213,7 +215,8 @@ def _next_instance(group, scene):
     coll = bpy.data.collections.get("MGR_Props")
     if coll is not None:
         for ob in coll.all_objects:
-            if (ob.type == "EMPTY" and "mgr_prop" in ob
+            if ((ob.get("mgr_prop_root") or ob.type == "EMPTY")
+                    and "mgr_prop" in ob
                     and str(ob["mgr_prop"]).lower() == group.lower()
                     and "mgr_instance" in ob):
                 used = max(used, int(ob["mgr_instance"]) + 1)
@@ -329,10 +332,14 @@ def add_prop(entry, location=None, yaw=0.0, drop_floor=True, scale=1.0,
                       "catalog_id": entry.get("id", ""), "present": True})
         project.save(project_path, manifest)
 
+    # Replace the axis empty with an invisible box root spanning the model.
+    from . import prop_roots
+    root = prop_roots.upgrade(emp)
+    objects[0] = root
     for ob in bpy.context.selected_objects:
         ob.select_set(False)
-    emp.select_set(True)
-    bpy.context.view_layer.objects.active = emp
+    root.select_set(True)
+    bpy.context.view_layer.objects.active = root
     return {"id": ident, "group": group, "instance": instance,
             "objects": objects}
 

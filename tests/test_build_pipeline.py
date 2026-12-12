@@ -44,6 +44,19 @@ def main():
         assert "--enemyset" in args and "--iteminsta" in args
         assert "--sub" not in args and len(args) == 9, args
 
+        # BGM bank: never embedded by default (an oversized stray bank broke
+        # phase loading once), and the size guard also applies when opted in.
+        bank = phase_dir / "BGM_pe01.bnk"
+        bank.write_bytes(b"X" * (bs.BGM_BANK_MAX_BYTES + 1))
+        assert "--bgm-bank" not in bs.phase_inputs(phase_dir, tmp / "base.dat")
+        assert "--bgm-bank" not in bs.phase_inputs(
+            phase_dir, tmp / "base.dat", with_bgm_bank=True)
+        bank.write_bytes(b"stub")
+        assert "--bgm-bank" not in bs.phase_inputs(phase_dir, tmp / "base.dat")
+        assert "--bgm-bank" in bs.phase_inputs(
+            phase_dir, tmp / "base.dat", with_bgm_bank=True)
+        bank.unlink()
+
         # build_collision: no edits -> no compile, no exe needed
         empty = tmp / "empty_edits.json"
         empty.write_text('{"hulls": [], "boxes": []}', encoding="utf-8")

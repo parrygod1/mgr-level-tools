@@ -122,6 +122,9 @@ def main():
                            "mgr.import_all", "mgr.stamp_material",
                            "mgr.duplicate_prop", "mgr.delete_prop",
                            "mgr.add_box"], main_ops)
+        # prop-handle conversion and enemy previews are automatic on import
+        check("mgr.convert_prop_roots" not in main_ops
+              and "mgr.refresh_enemy_previews" not in main_ops, main_ops)
         for gone_label in ("Havok:", "not found", "set the path in Addon Preferences",
                            "reads the installed build", "existing collections are kept"):
             check(gone_label not in main_layout.labels,
@@ -317,9 +320,16 @@ def main():
         addon.PROJECT = tmp_project
         try:
             props_coll = bpy.data.collections["MGR_Props"]
-            handles = [o for o in props_coll.objects
-                       if o.type == "EMPTY" and "mgr_prop" in o]
+            # Handles are invisible box roots in current scenes (legacy
+            # scenes may still carry axis empties; accept either).
+            handles = sorted(
+                (o for o in props_coll.objects
+                 if o.get("mgr_prop_root")
+                 or (o.type == "EMPTY" and "mgr_prop" in o)),
+                key=lambda o: o.name)
             check(len(handles) >= 3, f"prop handles: {len(handles)}")
+            check(all(o.get("mgr_prop_root") for o in handles),
+                  "current session handles must be box roots, not empties")
 
             child = handles[0].children[0]
             child_handle = handles[0].name
@@ -328,7 +338,8 @@ def main():
             check(child_handle not in bpy.data.objects, "delete via child mesh")
 
             pair = [o for o in props_coll.objects
-                    if o.type == "EMPTY" and "mgr_prop" in o][:2]
+                    if o.get("mgr_prop_root")
+                    or (o.type == "EMPTY" and "mgr_prop" in o)][:2]
             pair_names = [o.name for o in pair]
             select(pair)
             bpy.ops.mgr.delete_prop()
@@ -360,7 +371,11 @@ def main():
             grouped = addon._group_prop_instances(tmp_coll)
             check(grouped == 1, grouped)
             bpy.context.view_layer.update()
-            handle = next(o for o in tmp_coll.objects if o.type == "EMPTY")
+            handle = next(o for o in tmp_coll.objects
+                          if o.get("mgr_prop_root"))
+            check(handle.type == "MESH" and handle.hide_render
+                  and handle.display_type == "WIRE", "invisible box root")
+            check(not handle.hide_select, "box root must stay selectable")
             check(len(handle.children) == 2, [c.name for c in handle.children])
             fixed = addon._normalize_prop_handles(tmp_coll)
             check(fixed == 1, fixed)

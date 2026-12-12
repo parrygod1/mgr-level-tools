@@ -322,7 +322,7 @@ def build(entries, source_rows):
         name = names.get(key, "").strip()
         if name in ("???", "empty", "no idea", "unknown"):
             name = ""
-        entry["name"] = name or f"{cat.upper()} prop {ident[2:].upper()}"
+        entry["name"] = name or "Unknown"
         entry["group"] = (cat + f"{int(ident[2:6], 16):04X}"
                           if len(ident) >= 6 else ident)
         entry["dat"] = str(dat.relative_to(ROOT)).replace("\\", "/")

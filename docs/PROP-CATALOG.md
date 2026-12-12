@@ -82,6 +82,13 @@ Names come from:
 `mgr.catalog_rename` writes a display name into `names_user.json`; the edit is
 searchable immediately and survives reloads.
 
+Tentative entries from the community list (`???`, "some kind of ...", auto ids
+like `BA prop 0011`) are **renamed in the data**, not at load time:
+`tools/scrub_catalog_names.py` rewrites `names_seed.json`, `names_user.json`
+and `catalog.json` (names + search text), and the catalog builder uses
+`Unknown` for entries with no usable name. Pre-scrub copies are archived under
+`reversing/_archive/catalog-names/`.
+
 Useful example searches:
 
 ```text

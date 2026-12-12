@@ -136,6 +136,24 @@ existing units are preserved and only newly added pickups are appended.
 Untouched units are exported byte-identically; only moved/edited units and new
 units are rewritten.
 
+## Breakable boxes (TreasureBox)
+
+A pickup can sit inside a breakable box. This is stored on the ItemInsta
+unit itself (`eFlag`), not on any LY2 prop — see
+`findings-treasurebox-20261212.md`. Set **Breakable box** in the spawn
+settings (above **Add Pickup At Cursor**) — it applies to the next new
+pickup only. Already-placed pickups keep the box they were imported or
+spawned with; there is no box selection for selected pickups:
+
+| Option | eFlag | Behaviour |
+|---|---|---|
+| None | neither box bit | plain pickup |
+| Red box | `0x40000000` | attack the box to break it |
+| Blue box | `0x40000000 \| 0x04000000` | locked; needs a precise cut first |
+
+For imported units the other `eFlag` bits are preserved as-is on export.
+In the current phase, `InfoChip(M)` and `SmokeGranade` ship in red boxes.
+
 ## Coordinates and room
 
 Markers use the same conversion as the phase markers:
@@ -183,5 +201,6 @@ docs/PICKUPS.md                    this guide
   marker mesh cache is now validated and cleared on `load_post`.
 - New units clone the first existing unit's non-position fields
   (`eRepop`, `eFlag`, `eWork*`, ...), then zero the ones known to affect spawning.
-- Blender previews are markers, not the real item mesh.
+- Blender previews show the real item model (from the alias's `ObjId`) as an
+  unselectable, non-rendered child of the marker.
 - In-game verification of a newly added unit is still pending.

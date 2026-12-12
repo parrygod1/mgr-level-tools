@@ -18,6 +18,61 @@ def _child(node, name):
     return next((c for c in node.children if c.name == name), None)
 
 
+# Enemy SetInfo Id -> catalog model id (visual preview only; never exported).
+# Verified against catalog names: 131392=0x20140 -> em0140 (Green Cyborg /
+# soldier1), 131125=0x20035 -> em0035 (Desperado Gekko), 131200=0x20080 ->
+# em0080 (Desperado GRAD), 131440=0x20170 -> em0170 (Heavy/Berserker).
+ENEMY_MODEL_BY_ID = {
+    "131120": "em0030",  # Green Gekko
+    "131125": "em0035",  # Gekko (Desperado)
+    "131185": "em0071",  # flier record (Desperado Mastiff body)
+    "131200": "em0080",  # GRAD
+    "131392": "em0140",  # soldier1 / Green Cyborg
+    "131394": "em0142",  # Tan Cyborg
+    "131396": "em0144",  # Desperado Cyborg (gun/shield by group+SetType)
+    "131440": "em0170",  # hammer / Heavy Berserker
+    "131184": "em0070",  # Raptor record (yellow gorilla notes)
+}
+
+ENEMY_LABEL_BY_ID = {
+    "131120": "Gekko",
+    "131125": "Gekko",
+    "131185": "Flier",
+    "131200": "GRAD",
+    "131392": "Soldier 1",
+    "131394": "Soldier (tan)",
+    "131396": "Cyborg gunner",
+    "131440": "Hammer berserker",
+    "131184": "Raptor",
+}
+
+
+def enemy_model_for(enemy_id, set_type=""):
+    """Catalog model id for a SetInfo Id ('' when unknown).
+
+    Formula fallback: ids in the 0x20000 block encode the model directly
+    (0x20140 -> em0140), which matches every verified record above.
+    """
+    key = str(enemy_id or "").strip()
+    if key in ENEMY_MODEL_BY_ID:
+        return ENEMY_MODEL_BY_ID[key]
+    try:
+        value = int(key, 0)
+    except (TypeError, ValueError):
+        return ""
+    if 0x20000 <= value < 0x21000:
+        return f"em{value & 0xFFFF:04x}"
+    return ""
+
+
+def enemy_label(enemy_id, set_type=""):
+    key = str(enemy_id or "").strip()
+    label = ENEMY_LABEL_BY_ID.get(key, "")
+    if key == "131396" and str(set_type) == "1":
+        label = "Cyborg gunner (gun)"
+    return label or f"Enemy {key}"
+
+
 def _iter_enemies(node, group=None, corps=-1):
     if node.name == "Corps":
         corps += 1
@@ -49,7 +104,9 @@ def read_enemies(data):
             rot = 0.0
         out.append({"index": i, "id": a.get("Id", ""), "type": a.get("SetType", ""),
                     "pos": pos, "rot": rot, "corps": corps, "group": group,
-                    "group_index": group_index})
+                    "group_index": group_index,
+                    "model": enemy_model_for(a.get("Id", ""), a.get("SetType", "")),
+                    "label": enemy_label(a.get("Id", ""), a.get("SetType", ""))})
     return out
 
 

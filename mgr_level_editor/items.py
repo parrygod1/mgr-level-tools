@@ -29,6 +29,8 @@ from .dat import parse_inner_dat
 ROOT = Path("D:/Games/Metal Gear Rising - Revengeance")
 ADDON = ROOT / "reversing/addon"
 WORK = ROOT / "reversing/level-structure/work"
+GAME_DIR = Path("D:/Games/MGR_ModCopy")
+PROPS_DIR = ADDON / "catalog/props"
 PHASE = WORK / "phase_current/pe01.dat"
 BUILD_PHASE = WORK / "enemyset/pe01.dat.decompressed"
 EDIT_DIR = WORK / "editor"
@@ -90,6 +92,36 @@ NOTES = {
 _ALIASES = None
 _USAGE = None
 _MESHES = {}
+_MODEL_MESHES = {}
+
+
+def model_id(alias):
+    """Game model id used by an item alias (None when it has no mesh)."""
+    entry = alias_entry(alias)
+    obj = (entry or {}).get("obj") or ""
+    if obj in ("itf000", "itf001"):  # DLC-only items absent from base archives
+        return None
+    return obj or None
+
+
+def _model_meshes(model):
+    """Build (and cache) the real WMB meshes for an item's ObjId."""
+    from . import props as prop_import
+    cached = _MODEL_MESHES.get(model)
+    if cached:
+        try:
+            if all(bpy.data.meshes.get(me.name) is me for me, *_ in cached):
+                return cached
+        except (ReferenceError, RuntimeError, AttributeError):
+            pass
+        _MODEL_MESHES.pop(model, None)
+    wmb = prop_import._load_wmb(GAME_DIR, model, PROPS_DIR)
+    if wmb is None:
+        return []
+    chunks = prop_import._load_dds_chunks(GAME_DIR, model, PROPS_DIR)
+    built = prop_import._build_meshes(wmb, model, chunks)
+    _MODEL_MESHES[model] = built
+    return built
 
 
 def aliases():
@@ -306,8 +338,11 @@ def ensure_collection():
 
 
 def clear_items():
-    global _MESHES
+    global _MESHES, _MODEL_MESHES
+    model_names = {me.name for built in _MODEL_MESHES.values()
+                   for me, *_rest in built}
     _MESHES = {}
+    _MODEL_MESHES = {}
     coll = bpy.data.collections.get(COLLECTION)
     if coll is None:
         return 0
@@ -315,17 +350,19 @@ def clear_items():
     for ob in list(coll.objects):
         bpy.data.objects.remove(ob, do_unlink=True)
         count += 1
-    # Drop orphaned marker meshes from a previous import.
+    # Drop orphaned marker/model meshes from a previous import.
     for me in list(bpy.data.meshes):
-        if me.name.startswith("MGR_Item_") and me.users == 0:
+        if me.users == 0 and (me.name.startswith("MGR_Item_")
+                              or me.name in model_names):
             bpy.data.meshes.remove(me)
     return count
 
 
 def clear_cache():
     """Forget cached meshes; call after opening another .blend."""
-    global _MESHES
+    global _MESHES, _MODEL_MESHES
     _MESHES = {}
+    _MODEL_MESHES = {}
 
 
 def remove_marker(empty):
@@ -416,8 +453,48 @@ def _item_mesh(known):
     return me
 
 
+# Breakable TreasureBox (contains this pickup) lives in InstaUnit.eFlag:
+#   0x40000000             -> box present, attack to break (red)
+#   0x40000000 | 0x04000000 -> box present, precise cut first (blue/locked)
+# Verified in EXE (FUN_00954e90 spawn gate, FUN_005ebf50 break gate) and in
+# 154 vanilla boxed units. Other eFlag bits are preserved untouched.
+BOX_BITS = {"NONE": 0, "RED": 0x40000000, "BLUE": 0x44000000}
+BOX_MASK = 0x44000000
+
+
+def box_type_for_eflag(eflag):
+    try:
+        eflag = int(eflag)
+    except (TypeError, ValueError):
+        return "NONE"
+    if eflag & 0x04000000:
+        return "BLUE"
+    if eflag & 0x40000000:
+        return "RED"
+    return "NONE"
+
+
+def eflag_for_box(orig_eflag, box_type):
+    """eFlag with only the two box bits replaced; all other bits preserved."""
+    try:
+        orig = int(orig_eflag)
+    except (TypeError, ValueError):
+        orig = 0
+    return (orig & ~BOX_MASK & 0xFFFFFFFF) | BOX_BITS.get(
+        str(box_type or "NONE").upper(), 0)
+
+
+def marker_box_type(marker):
+    # The custom mirror is canonical: it is what scenes saved before the RNA
+    # enum existed carry, and the enum's update callback keeps it in sync.
+    value = (marker.get("mgr_box_type_value")
+             or getattr(marker, "mgr_box_type", None)
+             or marker.get("mgr_box_type") or "NONE")
+    return str(value).upper() if str(value).upper() in BOX_BITS else "NONE"
+
+
 def _make_item(name, alias, room, eid, src, pos, *, radius=0.5,
-               top_off=0.5, bottom_off=-0.5, yaw=0.0):
+               top_off=0.5, bottom_off=-0.5, yaw=0.0, erot=None, eflag=0):
     coll = ensure_collection()
     empty = bpy.data.objects.new(name, None)
     coll.objects.link(empty)
@@ -438,7 +515,7 @@ def _make_item(name, alias, room, eid, src, pos, *, radius=0.5,
     empty["mgr_item_radius"] = float(radius)
     empty["mgr_item_top_off"] = float(top_off)
     empty["mgr_item_bottom_off"] = float(bottom_off)
-    empty["mgr_item_yaw0"] = 0.0
+    empty["mgr_item_yaw0"] = float(yaw)
     empty["mgr_item_orig_x"] = float(pos[0])
     empty["mgr_item_orig_y"] = float(pos[1])
     empty["mgr_item_orig_z"] = float(pos[2])
@@ -446,6 +523,14 @@ def _make_item(name, alias, room, eid, src, pos, *, radius=0.5,
     empty["mgr_item_orig_bottom"] = float(pos[1] + bottom_off)
     empty["mgr_item_orig_alias"] = int(alias)
     empty["mgr_item_orig_room"] = int(room)
+    # Hex string: Blender ID ints cannot hold eFlag values >= 2**31.
+    empty["mgr_item_orig_eflag"] = f"0x{int(eflag) & 0xFFFFFFFF:08X}"
+    box_type = box_type_for_eflag(eflag)
+    empty["mgr_box_type_value"] = box_type
+    try:
+        empty.mgr_box_type = box_type
+    except Exception:
+        pass
 
     mesh_ob = bpy.data.objects.new(name + "_gizmo", _item_mesh(is_known(alias)))
     coll.objects.link(mesh_ob)
@@ -455,6 +540,41 @@ def _make_item(name, alias, room, eid, src, pos, *, radius=0.5,
     mesh_ob.hide_select = True
     mesh_ob["mgr_item"] = 1
     mesh_ob["mgr_item_src"] = int(src)
+
+    # Visual helper: the real item model named by the alias's ObjId. It is
+    # never exported and never selectable; the empty remains the handle.
+    model = model_id(alias)
+    preview = []
+    if model:
+        try:
+            built = _model_meshes(model)
+        except Exception as exc:
+            print(f"MGR item model {model} could not be loaded: {exc}")
+            built = []
+        pitch, _myaw, roll = (erot or (0.0, 0.0, 0.0))[:3]
+        for mi, (me, bidx, mesh_name, vmeta) in enumerate(built):
+            ob = bpy.data.objects.new(f"{name}_model_{mi}", me)
+            coll.objects.link(ob)
+            ob.parent = empty
+            ob.matrix_parent_inverse = Matrix.Identity(4)
+            ob.location = (0.0, 0.0, 0.0)
+            ob.rotation_mode = "XYZ"
+            # Game Y-up model -> Blender Z-up, plus the instance's authored
+            # pitch/roll; the marker already carries the yaw.
+            ob.rotation_euler = (math.radians(90) + float(pitch), 0.0,
+                                 float(roll))
+            ob.hide_select = True
+            ob.hide_render = True
+            ob["mgr_item"] = 1
+            ob["mgr_item_src"] = int(src)
+            ob["mgr_item_preview"] = 1
+            ob["mgr_item_model"] = model
+            if vmeta:
+                from .props import hide_variant_viewport
+                hide_variant_viewport(ob, True)
+            preview.append(ob)
+    if preview:
+        mesh_ob.hide_set(True)
     return empty
 
 
@@ -473,14 +593,23 @@ def import_items(path=None, replace=True):
         alias = int(f.get("eAlias", 0))
         eid = int(f.get("eId", i))
         room = int(f.get("eRoom", DEFAULT_ROOM))
+        try:
+            erot = [float(v) for v in f.get("eRot", "").split()[:3]]
+        except ValueError:
+            erot = [0.0, 0.0, 0.0]
+        while len(erot) < 3:
+            erot.append(0.0)
         name = f"item_{eid:02d}_{alias_slug(alias)}"
         created.append(_make_item(
             name, alias, room, eid, i, pos, radius=radius,
-            top_off=top - pos[1], bottom_off=bottom - pos[1]))
+            top_off=top - pos[1], bottom_off=bottom - pos[1],
+            yaw=erot[1], erot=erot,
+            eflag=int(f.get("eFlag", 0) or 0)))
     return created
 
 
-def add_item(alias, room=DEFAULT_ROOM, location=None, name=None):
+def add_item(alias, room=DEFAULT_ROOM, location=None, name=None,
+             box_type="NONE"):
     """Create a new pickup marker at the 3D cursor (or ``location``)."""
     alias = int(alias)
     coll = ensure_collection()
@@ -490,7 +619,8 @@ def add_item(alias, room=DEFAULT_ROOM, location=None, name=None):
     existing = [o for o in coll.objects
                 if o.type == "EMPTY" and int(o.get("mgr_item_src", 0)) < 0]
     label = name or f"item_new_{len(existing) + 1:02d}_{alias_slug(alias)}"
-    return _make_item(label, alias, room, -1, -1, game)
+    return _make_item(label, alias, room, -1, -1, game,
+                      eflag=BOX_BITS.get(str(box_type or "NONE").upper(), 0))
 
 
 def _update_unit(unit, ob):
@@ -511,6 +641,8 @@ def _update_unit(unit, ob):
     _set_field(unit, "Radius", _num(ob.get("mgr_item_radius", 0.5)))
     _set_field(unit, "eAlias", int(ob.get("mgr_item_alias", f.get("eAlias", 0))))
     _set_field(unit, "eRoom", int(ob.get("mgr_item_room", f.get("eRoom", DEFAULT_ROOM))))
+    orig_eflag = int(str(ob.get("mgr_item_orig_eflag", f.get("eFlag", 0) or 0)), 0)
+    _set_field(unit, "eFlag", eflag_for_box(orig_eflag, marker_box_type(ob)))
     yaw = float(ob.rotation_euler.z)
     if abs(yaw - float(ob.get("mgr_item_yaw0", 0.0))) > 1e-4:
         _set_field(unit, "eRot", f"0 {_num(yaw)} 0 1")
@@ -529,6 +661,9 @@ def _changed(ob):
     if int(ob.get("mgr_item_room", DEFAULT_ROOM)) != int(ob.get("mgr_item_orig_room", DEFAULT_ROOM)):
         return True
     if abs(float(ob.rotation_euler.z) - float(ob.get("mgr_item_yaw0", 0.0))) > 1e-4:
+        return True
+    orig_eflag = int(str(ob.get("mgr_item_orig_eflag", 0)), 0)
+    if eflag_for_box(orig_eflag, marker_box_type(ob)) != orig_eflag:
         return True
     return False
 
@@ -552,7 +687,7 @@ def _fill_new_unit(unit, ob, eid):
     _set_field(unit, "Trans", "0 0 0 1")
     _set_field(unit, "RoomOffset", "0 0 0 1")
     _set_field(unit, "eAreaOffset", "0 0 0 1")
-    _set_field(unit, "eFlag", "0")
+    _set_field(unit, "eFlag", BOX_BITS.get(marker_box_type(ob), 0))
     _set_field(unit, "eRepop", "0")
     _set_field(unit, "eNextPhase", "4294967295")
     _set_field(unit, "eWork1", "0")
